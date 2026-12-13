@@ -4,7 +4,7 @@ import sys
 
 from pypdf import PdfReader
 
-from pdf_utils import compress_pdf_for_upload
+from pdf_utils import compress_pdf_for_upload, split_pdf_for_upload
 from scrapers.additional import (
     download_dinalipi,
     download_odisha_bhaskar,
@@ -83,6 +83,7 @@ def main():
 
         print(f"📥 Starting download for {name}...")
         pdf_file = None
+        upload_files = []
 
         try:
             pdf_file = scraper_fn()
@@ -117,10 +118,19 @@ def main():
                 skipped.append(name)
                 continue
 
-            caption = build_caption(name, today)
+            upload_files = split_pdf_for_upload(pdf_file)
+            total_parts = len(upload_files)
 
             print("📤 Uploading to Telegram...")
-            if send_pdf_to_telegram(pdf_file, caption):
+            all_ok = True
+            for idx, part_path in enumerate(upload_files, 1):
+                label = name if total_parts == 1 else f"{name} (Part {idx}/{total_parts})"
+                caption = build_caption(label, today)
+                if not send_pdf_to_telegram(part_path, caption):
+                    all_ok = False
+                    break
+
+            if all_ok:
                 record_sent(
                     state,
                     name,
@@ -142,12 +152,13 @@ def main():
             failed.append(f"{name}: {exc}")
 
         finally:
-            if pdf_file and os.path.exists(pdf_file):
-                try:
-                    os.remove(pdf_file)
-                    print(f"🧹 Removed temporary PDF: {pdf_file}")
-                except OSError as exc:
-                    print(f"⚠ Could not remove {pdf_file}: {exc}")
+            for temp_path in set([pdf_file, *upload_files]):
+                if temp_path and os.path.exists(temp_path):
+                    try:
+                        os.remove(temp_path)
+                        print(f"🧹 Removed temporary PDF: {temp_path}")
+                    except OSError as exc:
+                        print(f"⚠ Could not remove {temp_path}: {exc}")
 
     print()
     print("=" * 64)
