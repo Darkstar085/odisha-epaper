@@ -1,7 +1,8 @@
 import hashlib
 import os
-from datetime import datetime
-from zoneinfo import ZoneInfo
+import sys
+
+from pypdf import PdfReader
 
 from pdf_utils import compress_pdf_for_upload
 from scrapers.additional import (
@@ -10,6 +11,7 @@ from scrapers.additional import (
     download_sanchar,
     download_swadhikar,
 )
+from scrapers.common import configure_utf8_stdio, today_ist
 from scrapers.dharitri import download_dharitri
 from scrapers.pragativadi import download_pragativadi
 from scrapers.prameya import download_prameya
@@ -34,9 +36,18 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
+def _pdf_page_count(path):
+    try:
+        return len(PdfReader(path).pages)
+    except Exception:
+        return None
+
+
 def main():
-    today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+    configure_utf8_stdio()
+    today = today_ist().strftime("%Y-%m-%d")
     state = load_state()
+    succeeded, skipped, failed = [], [], []
 
     scrapers = [
         ("Samaja", download_samaja),
@@ -67,6 +78,7 @@ def main():
             print("⏭ Already sent — skipping download.")
             print(f"   Key: {key}")
             print(f"   SHA256: {record.get('sha256', 'unknown')}")
+            skipped.append(name)
             continue
 
         print(f"📥 Starting download for {name}...")
@@ -77,15 +89,17 @@ def main():
 
             if not pdf_file or not os.path.exists(pdf_file):
                 print(f"❌ Failed to generate PDF for {name}.")
+                failed.append(f"{name}: no PDF generated")
                 continue
 
             pdf_file, _ = compress_pdf_for_upload(pdf_file)
 
             pdf_hash = sha256_file(pdf_file)
             size_mb = os.path.getsize(pdf_file) / (1024 * 1024)
+            pages = _pdf_page_count(pdf_file)
 
             print(f"🔐 SHA-256: {pdf_hash}")
-            print(f"📦 File size: {size_mb:.2f} MB")
+            print(f"📦 File size: {size_mb:.2f} MB ({pages or '?'} pages)")
 
             owner = hash_owner(state, pdf_hash)
             if owner:
@@ -95,10 +109,12 @@ def main():
                     name,
                     today,
                     pdf_hash,
+                    pages=pages,
                     size_mb=size_mb,
                     uploader="duplicate-skip",
                     duplicate_of=owner,
                 )
+                skipped.append(name)
                 continue
 
             caption = build_caption(name, today)
@@ -110,16 +126,20 @@ def main():
                     name,
                     today,
                     pdf_hash,
+                    pages=pages,
                     size_mb=size_mb,
                     uploader="telethon" if size_mb >= 50 else "bot",
                 )
                 print(f"💾 Delivery state saved: {key}")
+                succeeded.append(name)
             else:
                 print("⚠ Upload failed; edition will be retried next run.")
+                failed.append(f"{name}: upload failed")
 
         except Exception as exc:
             print(f"❌ {name} failed: {type(exc).__name__}: {exc}")
             print("   Edition is NOT marked as sent; next run can retry.")
+            failed.append(f"{name}: {exc}")
 
         finally:
             if pdf_file and os.path.exists(pdf_file):
@@ -128,6 +148,14 @@ def main():
                     print(f"🧹 Removed temporary PDF: {pdf_file}")
                 except OSError as exc:
                     print(f"⚠ Could not remove {pdf_file}: {exc}")
+
+    print()
+    print("=" * 64)
+    print(f"📊 SUMMARY — Succeeded: {len(succeeded)} | Skipped: {len(skipped)} | Failed: {len(failed)}")
+    if failed:
+        for item in failed:
+            print(f"   ✗ {item}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

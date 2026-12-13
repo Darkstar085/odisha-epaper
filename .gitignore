@@ -1,7 +1,22 @@
+# Generated e-papers and temporary page files
 *.pdf
 *_page_*.jpg
 *_page_*.webp
+.*.jpg
+.*.jpeg
+.*.png
+.*.webp
+*.tmp
+
+# Telegram session files
 *.session
 *.session-journal
+
+# Python & environments
 __pycache__/
+*.py[cod]
 .pytest_cache/
+.venv/
+venv/
+.env
+.idea/

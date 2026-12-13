@@ -1,16 +1,18 @@
 
+import concurrent.futures
 import re
-from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 from urllib.parse import urljoin
 
 import requests
 from bs4 import BeautifulSoup
 from pypdf import PdfReader, PdfWriter
 
+from .common import DEFAULT_HEADERS, build_session, today_ist
+
 BASE = "https://www.samajaepaper.in"
-HEADERS = {"User-Agent": "Mozilla/5.0 Chrome/128.0 Safari/537.36"}
+HEADERS = DEFAULT_HEADERS
+MAX_WORKERS = 6
 
 def fetch(session, url):
     r = session.get(url, headers=HEADERS, timeout=(20, 60))
@@ -56,12 +58,13 @@ def discover_edition(session, date_iso):
                     vr = fetch(session, u)
                     title = vr.text.lower()
                     if "bhubaneswar" in title:
-                        return u, re.search(r"(?:^|[?&])edcode=(\d+)", u, re.I).group(1)
+                        return u, re.search(r"(?:^|[?&])edcode=(\d+)", u, re.I).group(1), vr.text
                 except requests.RequestException:
                     pass
 
-    # Current Samaja edcodes are compact and sequential. Probe a bounded
-    # range concurrently so a changed edcode does not break the pipeline.
+                except requests.RequestException:
+                    pass
+
     def probe(code):
         u = (
             f"https://m.samajaepaper.in/indexnext.php?"
@@ -111,66 +114,71 @@ def discover_edition(session, date_iso):
         if scored:
             scored.sort(reverse=True)
             _, _, u, code = scored[0]
-            return u, code
+            r = fetch(session, u)
+            return u, code, r.text
 
     raise RuntimeError(f"Samaja Bhubaneswar edition not found for {date_iso}")
 
-def discover_page_base(session, edition):
-    r = fetch(session, edition)
-    m = re.search(r'https?://[^"\']*epaperimages[^"\']+?\.jpg', r.text, re.I)
+def extract_page_base(html):
+    m = re.search(r'https?://[^"\']*epaperimages[^"\']+?\.jpg', html, re.I)
     if not m:
-        m = re.search(r'(?:https?:)?//[^"\']*epaperimages[^"\']+?\.jpg', r.text, re.I)
+        m = re.search(r'(?:https?:)?//[^"\']*epaperimages[^"\']+?\.jpg', html, re.I)
     if not m:
         raise RuntimeError("Samaja page image base not found")
     return m.group(0).replace("\\/", "/")
 
 def make_pdf_url(image_url, page_no):
-    # Preserve the publisher's path/date/edition and replace the page suffix.
     u = re.sub(r'-(\d+)\.jpg(?:\?.*)?$', f"-{page_no}.pdf", image_url, flags=re.I)
     if u.lower().endswith(".pdf"):
         return u
     return re.sub(r'\.(?:jpe?g|png|webp)(?:\?.*)?$', ".pdf", image_url, flags=re.I)
 
+def _download_samaja_page(n, base):
+    session = build_session()
+    image_url = base.replace("{PAGE}", str(n))
+    pdf_url = make_pdf_url(image_url, n)
+    r = session.get(pdf_url, timeout=(20, 120))
+    if not r.ok or not r.content.startswith(b"%PDF"):
+        raise RuntimeError(f"Samaja native PDF unavailable for page {n}: {pdf_url}")
+    path = Path(f".samaja_{n:03d}.pdf")
+    path.write_bytes(r.content)
+    return n, path, len(r.content), pdf_url
+
 def download_samaja():
-    d = datetime.now(ZoneInfo("Asia/Kolkata"))
+    d = today_ist()
     date_iso = d.strftime("%Y-%m-%d")
     out = Path(f"Samaja_bhubaneswar_{d:%Y%m%d}.pdf")
     tmp = []
-    session = requests.Session()
+    session = build_session()
 
     print("=" * 60)
     print(f"📰 SAMAJA — BHUBANESWAR — {date_iso}")
     print("=" * 60)
 
-    edition, edition_id = discover_edition(session, date_iso)
+    edition, edition_id, edition_html = discover_edition(session, date_iso)
     print(f"✓ Edition: {edition}")
 
-    page = fetch(session, edition)
-    nums = [int(x) for x in re.findall(r"(?:Page\s*(?:No\.?)?\s*|pageno=)(\d+)", page.text, re.I)]
+    nums = [int(x) for x in re.findall(r"(?:Page\s*(?:No\.?)?\s*|pageno=)(\d+)", edition_html, re.I)]
     total = max(nums) if nums else 23
     print(f"🔎 Found {total} pages")
 
-    base = discover_page_base(session, edition)
+    base = extract_page_base(edition_html)
     print(f"🔗 Page-image base: {base}")
 
-    # Normalize duplicate slashes only for path construction; retain host.
     base = re.sub(r"-\d+\.jpg$", "-{PAGE}.jpg", base, flags=re.I)
+    print(f"⚡ Downloading up to {MAX_WORKERS} pages concurrently...")
 
     writer = PdfWriter()
     try:
-        for n in range(1, total + 1):
-            image_url = base.replace("{PAGE}", str(n))
-            pdf_url = make_pdf_url(image_url, n)
-            r = session.get(pdf_url, headers=HEADERS, timeout=(20, 120))
-            if not r.ok or not r.content.startswith(b"%PDF"):
-                raise RuntimeError(f"Samaja native PDF unavailable for page {n}: {pdf_url}")
-            path = Path(f".samaja_{n:03d}.pdf")
-            path.write_bytes(r.content)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+            results = list(pool.map(lambda n: _download_samaja_page(n, base), range(1, total + 1)))
+
+        for n, path, size_bytes, pdf_url in sorted(results, key=lambda x: x[0]):
+            tmp.append(path)
             reader = PdfReader(str(path))
             for p in reader.pages:
                 writer.add_page(p)
-            tmp.append(path)
-            print(f"   ✓ Native PDF page {n:02d} — {len(r.content)/1048576:.2f} MB — {pdf_url}")
+            print(f"   ✓ Native PDF page {n:02d} — {size_bytes/1048576:.2f} MB — {pdf_url}")
 
         with out.open("wb") as f:
             writer.write(f)

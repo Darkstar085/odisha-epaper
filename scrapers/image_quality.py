@@ -77,57 +77,10 @@ def download_image(session, url, referer=None):
         hashlib.sha256(r.content).hexdigest()
     )
 
-def extract_image_urls(html, page_url, page_no=None):
-    from bs4 import BeautifulSoup
-    soup = BeautifulSoup(html, "html.parser")
-    urls = {}
-
-    def add(raw, score=0):
-        u = normalize_url(raw, page_url)
-        if not u:
-            return
-        low = u.lower()
-        if any(x in low for x in ("logo", "icon", "sprite", "favicon", "loader", "placeholder", "avatar")):
-            score -= 1000
-        if re.search(r"[-_](?:s|sm|small|thumb|thumbnail)(?=\.(?:jpe?g|png|webp)(?:\?|$))", low):
-            score -= 1000
-        if page_no is not None:
-            if re.search(rf"(?:page|pg|pageno|page_no)[_-]?0*{page_no}(?:\D|$)", low, re.I):
-                score += 500
-            if re.search(rf"(?:^|[/_-])0*{page_no}(?:[-_.]|$)", low, re.I):
-                score += 150
-        urls[u] = max(score, urls.get(u, -10**9))
-
-    for tag in soup.find_all(["img", "source"]):
-        for key in ("src", "data-src", "data-original", "data-original-image",
-                    "data-full", "data-full-image", "data-zoom-image",
-                    "data-image", "data-img", "data-url", "data-image-url"):
-            if tag.get(key):
-                add(tag.get(key), 200)
-        if tag.get("srcset"):
-            for item in str(tag["srcset"]).split(","):
-                add(item.strip().split()[0], 150)
-
-    for tag in soup.find_all("meta"):
-        prop = (tag.get("property") or tag.get("name") or "").lower()
-        if prop in ("og:image", "twitter:image"):
-            add(tag.get("content"), 100)
-
-    for m in re.finditer(
-        r'(?:(?:https?:)?//|/)[^"\'\\\s<>]+?\.(?:jpe?g|png|webp)(?:\?[^"\'\\\s<>]*)?',
-        html, re.I
-    ):
-        add(m.group(0), 250)
-
-    return sorted(urls, key=urls.get, reverse=True)
-
-
 def extract_candidates(html, page_url, page_no=None, reject_page_urls=True):
-    """Backward-compatible candidate extraction API used by existing scrapers."""
+    """Extract and rank candidate page-image URLs from HTML."""
     from dataclasses import dataclass
     from bs4 import BeautifulSoup
-    from urllib.parse import urljoin
-    import re
 
     @dataclass
     class Candidate:
@@ -139,12 +92,9 @@ def extract_candidates(html, page_url, page_no=None, reject_page_urls=True):
     found = {}
 
     def add(raw, score=0, reason=""):
-        if not raw:
+        u = normalize_url(raw, page_url)
+        if not u:
             return
-        raw = str(raw).strip().replace("\\/", "/").replace("&amp;", "&")
-        if raw.startswith(("data:", "javascript:", "mailto:", "tel:")):
-            return
-        u = urljoin(page_url, raw)
         low = u.lower()
         path = low.split("?", 1)[0]
         if reject_page_urls and re.search(r"/page(?:/\d+)?/?$", path):
@@ -189,8 +139,8 @@ def extract_candidates(html, page_url, page_no=None, reject_page_urls=True):
 
 
 def choose_best_candidate(session, candidates, referer=None,
-                          seen_digests=None, max_candidates=100, verbose=False):
-    """Backward-compatible resolver: choose by actual pixel area, then hint score."""
+                          seen_digests=None, max_candidates=25, verbose=False):
+    """Resolve candidate URLs and pick the highest-resolution unseen page image."""
     seen_digests = seen_digests or set()
     valid = []
     for i, candidate in enumerate(candidates[:max_candidates], 1):
@@ -209,6 +159,8 @@ def choose_best_candidate(session, candidates, referer=None,
                 f"{len(result.data)/1048576:.2f} MB — {result.url}",
                 flush=True,
             )
+        if len(valid) >= 3 and result.width >= 1400 and result.height >= 2000:
+            break
     if not valid:
         return None
     valid.sort(

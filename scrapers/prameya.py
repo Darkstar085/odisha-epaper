@@ -1,17 +1,18 @@
+import concurrent.futures
 import hashlib
 import os
 import re
-from datetime import datetime
 from pathlib import Path
-from urllib.parse import urljoin, urlparse, parse_qsl, urlencode, urlunparse
-from zoneinfo import ZoneInfo
+from urllib.parse import urljoin, urlparse
+
 import img2pdf
 import requests
 
 import io
-from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 from PIL import Image
+
+from .common import DEFAULT_HEADERS, build_session, today_ist
 
 MIN_IMAGE_BYTES = 50_000
 MIN_WIDTH = 700
@@ -119,9 +120,8 @@ def _extract_image_candidates(html, page_url, page_no):
 def _download_candidate(session, url, referer):
     r = session.get(
         url,
-        headers={"User-Agent": "Mozilla/5.0 Chrome/120 Safari/537.36",
-                 "Referer": referer},
-        timeout=(5, 10),
+        headers={"Referer": referer},
+        timeout=(15, 45),
         allow_redirects=True,
     )
     if not r.ok:
@@ -142,7 +142,7 @@ def _download_candidate(session, url, referer):
     return data, width, height, fmt, r.url
 
 BASE = "https://www.prameyaepaper.com"
-HEADERS = {"User-Agent": "Mozilla/5.0 Chrome/120 Safari/537.36"}
+HEADERS = DEFAULT_HEADERS
 
 def _edition_links(html, page_url):
     out = []
@@ -260,10 +260,10 @@ def _fetch_page_image(session, edition, n, routes, seen, edition_id):
     return None
 
 def download_prameya():
-    d = datetime.now(ZoneInfo("Asia/Kolkata"))
+    d = today_ist()
     out = Path(f"Prameya_{d:%Y%m%d}.pdf")
     files, seen = [], set()
-    session = requests.Session()
+    session = build_session()
     targets = [d.strftime("%d %b, %Y").lower(), d.strftime("%d %B, %Y").lower()]
     print("=" * 60)
     print(f"📰 PRAMEYA — BHUBANESWAR — {d:%Y-%m-%d}")
@@ -308,9 +308,16 @@ def download_prameya():
         routes = dict(_extract_page_routes(edition_html, edition))
         print(f"🔗 Resolved explicit page routes: {len(routes)}/{total}")
 
-        for n in range(1, total + 1):
-            print(f"📄 Prameya page {n}/{total} — resolving viewer", flush=True)
-            result = _fetch_page_image(session, edition, n, routes, seen, edition_id)
+        def _resolve_one(n):
+            worker_session = build_session()
+            res = _fetch_page_image(worker_session, edition, n, routes, set(), edition_id)
+            return n, res
+
+        print(f"⚡ Downloading up to 4 pages concurrently...", flush=True)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            page_results = list(pool.map(_resolve_one, range(1, total + 1)))
+
+        for n, result in sorted(page_results, key=lambda x: x[0]):
             if not result:
                 raise RuntimeError(f"Prameya: no usable page image found for page {n}")
             score, data, image_url, width, height, reason, digest = result

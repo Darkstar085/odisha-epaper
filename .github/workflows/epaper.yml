@@ -2,8 +2,7 @@ name: Daily Odia E-Paper Downloader
 
 on:
   schedule:
-    - cron: "17 9 * * *"
-      timezone: "Asia/Kolkata"
+    - cron: "47 3 * * *"
   workflow_dispatch:
 
 permissions:
@@ -44,6 +43,7 @@ jobs:
         run: python -u main.py
 
       - name: Persist delivery state
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

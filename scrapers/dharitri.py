@@ -1,24 +1,18 @@
+import concurrent.futures
+import hashlib
 import io
-import json
 import re
-from datetime import datetime
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
-from zoneinfo import ZoneInfo
+from urllib.parse import urljoin
 
 import img2pdf
 import requests
 from bs4 import BeautifulSoup
 from PIL import Image
 
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
-    ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-}
+from .common import DEFAULT_HEADERS, build_session, matches_date, today_ist
+
+HEADERS = DEFAULT_HEADERS
 
 BASE_URL = "https://dharitriepaper.in"
 EDITION_URL = f"{BASE_URL}/category/4/bhubaneswar"
@@ -54,8 +48,8 @@ def normalize_url(value, page_url):
     return urljoin(page_url, value)
 
 
-def find_today_edition(session):
-    r = session.get(EDITION_URL, headers=HEADERS, timeout=(10, 30))
+def find_today_edition(session, today_dt):
+    r = session.get(EDITION_URL, timeout=(10, 30))
     r.raise_for_status()
     links = unique(
         normalize_url(x, r.url)
@@ -63,7 +57,14 @@ def find_today_edition(session):
     )
     if not links:
         raise RuntimeError("Dharitri: no Bhubaneswar edition links found")
-    return links[0]
+
+    for link in links[:5]:
+        er = session.get(link, timeout=(10, 30))
+        er.raise_for_status()
+        if matches_date(er.text, today_dt):
+            return er.url, er.text
+
+    raise RuntimeError(f"Dharitri: today's Bhubaneswar edition ({today_dt:%Y-%m-%d}) not published yet")
 
 
 def edition_id(edition_url):
@@ -155,38 +156,55 @@ def download_and_validate_image(session, url):
     return data, width, height, fmt
 
 
-def find_page_images(session, edition_url):
+def _fetch_dharitri_page(edition_url, page_no):
+    session = build_session()
+    url = page_url(edition_url, page_no)
+    r = session.get(url, timeout=(15, 45))
+    if r.status_code == 404:
+        return page_no, None
+    r.raise_for_status()
+
+    candidates = image_candidates(r.text, r.url, page_no)
+    last_error = None
+    for _, candidate, _ in candidates[:20]:
+        try:
+            data, width, height, fmt = download_and_validate_image(session, candidate)
+            return page_no, (candidate, data, width, height, fmt)
+        except Exception as exc:
+            last_error = exc
+
+    raise RuntimeError(f"Dharitri page {page_no} has no valid newspaper image ({last_error})")
+
+
+def find_page_images(session, edition_url, edition_html):
     pages = []
+    seen = set()
     print("🔎 Discovering Dharitri page list...")
 
-    for page_no in range(1, MAX_PAGES + 1):
-        url = page_url(edition_url, page_no)
-        try:
-            r = session.get(url, headers=HEADERS, timeout=(10, 30))
-            if r.status_code == 404:
+    page_nums = [int(x) for x in re.findall(r"/page/(\d+)", edition_html)]
+    if page_nums:
+        total = max(page_nums)
+        print(f"⚡ Found {total} pages — downloading concurrently...")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(lambda n: _fetch_dharitri_page(edition_url, n), range(1, total + 1)))
+    else:
+        results = []
+        for page_no in range(1, MAX_PAGES + 1):
+            res = _fetch_dharitri_page(edition_url, page_no)
+            if res[1] is None:
+                if page_no == 1:
+                    raise RuntimeError("Dharitri: page 1 returned 404")
                 break
-            r.raise_for_status()
-        except requests.RequestException as exc:
-            if page_no == 1:
-                raise RuntimeError(f"could not open page 1: {exc}") from exc
-            break
+            results.append(res)
 
-        candidates = image_candidates(r.text, r.url, page_no)
-        accepted = None
-        last_error = None
-        for _, candidate, reason in candidates[:20]:
-            try:
-                data, width, height, fmt = download_and_validate_image(session, candidate)
-                accepted = (candidate, data, width, height, fmt)
-                break
-            except Exception as exc:
-                last_error = exc
-
+    for page_no, accepted in sorted(results, key=lambda x: x[0]):
         if accepted is None:
-            print(f"   ✗ Page {page_no}: no valid page image ({last_error})")
-            raise RuntimeError(f"Dharitri page {page_no} has no valid newspaper image")
-
+            raise RuntimeError(f"Dharitri: page {page_no} returned 404 unexpectedly")
         candidate, data, width, height, fmt = accepted
+        digest = hashlib.sha256(data).hexdigest()
+        if digest in seen:
+            raise RuntimeError(f"Dharitri: duplicate image detected on page {page_no}: {candidate}")
+        seen.add(digest)
         pages.append((page_no, candidate, data, width, height, fmt))
         print(f"   ✓ Page {page_no:02d}  {width}x{height}  {len(data)/1048576:.2f} MB")
 
@@ -203,9 +221,10 @@ def make_pdf(pages, output_pdf):
 
 
 def download_dharitri() -> str | None:
-    today = datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+    d = today_ist()
+    today = d.strftime("%Y-%m-%d")
     output_pdf = Path(f"Dharitri_bhubaneswar_{today}.pdf")
-    session = requests.Session()
+    session = build_session()
 
     print("=" * 60)
     print(f"📰 DHARITRI — BHUBANESWAR — {today}")
@@ -213,10 +232,10 @@ def download_dharitri() -> str | None:
 
     try:
         print("🔎 Finding today's edition...")
-        edition = find_today_edition(session)
+        edition, edition_html = find_today_edition(session, d)
         print(f"✓ Edition: {edition}")
 
-        pages = find_page_images(session, edition)
+        pages = find_page_images(session, edition, edition_html)
         page_numbers = [p[0] for p in pages]
         expected = list(range(1, max(page_numbers) + 1))
         if page_numbers != expected:

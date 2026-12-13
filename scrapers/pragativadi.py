@@ -1,27 +1,19 @@
 import concurrent.futures
 import os
 import re
-from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin
-from zoneinfo import ZoneInfo
 
 import img2pdf
 import requests
 from bs4 import BeautifulSoup
 
-from scrapers.image_quality import extract_candidates, choose_best_candidate
+from .common import DEFAULT_HEADERS, build_session, today_ist
+from .image_quality import choose_best_candidate, extract_candidates
 
 BASE = "https://epaper.pragativadi.com"
 MAX_WORKERS = 6
-
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
-    )
-}
+HEADERS = DEFAULT_HEADERS
 
 
 def _fetch_page(session, url):
@@ -88,7 +80,7 @@ def _find_total_pages(html):
 
 
 def _resolve_page(edition, page_no):
-    session = requests.Session()
+    session = build_session()
 
     for page_url in _page_variants(edition, page_no):
         try:
@@ -118,7 +110,7 @@ def _resolve_page(edition, page_no):
 
 
 def download_pragativadi():
-    d = datetime.now(ZoneInfo("Asia/Kolkata"))
+    d = today_ist()
     date_iso = d.strftime("%Y-%m-%d")
     date = d.strftime("%d-%m-%Y")
     out = Path(f"Pragativadi_{d:%Y%m%d}.pdf")
@@ -130,7 +122,7 @@ def download_pragativadi():
     print("=" * 60)
 
     try:
-        session = requests.Session()
+        session = build_session()
         edition = _find_edition(session, date_iso)
         print(f"✓ Edition: {edition}")
 

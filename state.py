@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 STATE_FILE = Path("state.json")
@@ -41,8 +41,10 @@ def load_state():
 
     data.setdefault("sent", {})
     data.setdefault("hashes", {})
+    before_sent = dict(data["sent"])
+    before_hashes = dict(data["hashes"])
     cleaned = _latest_only(data)
-    if cleaned != data:
+    if cleaned["sent"] != before_sent or cleaned["hashes"] != before_hashes:
         save_state(cleaned)
         print("🧹 Removed stale delivery-state entries; keeping latest edition per paper.")
     return cleaned
@@ -85,7 +87,7 @@ def record_sent(state, name, date, pdf_hash, pages=None, size_mb=None, uploader=
     _remove_previous_paper_state(state, name, key)
 
     record = {
-        "sent_at": datetime.utcnow().isoformat() + "Z",
+        "sent_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "sha256": pdf_hash,
         "pages": pages,
         "size_mb": round(size_mb, 2) if size_mb is not None else None,

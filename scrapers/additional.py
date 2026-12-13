@@ -1,38 +1,32 @@
+import concurrent.futures
+import hashlib
 import re
-from datetime import datetime
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import urljoin
-from zoneinfo import ZoneInfo
+from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
+import img2pdf
 import requests
 from bs4 import BeautifulSoup
+from PIL import Image
 from pypdf import PdfReader
 
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-    "Accept": "text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9",
-}
+from .common import DEFAULT_HEADERS, build_session, matches_date, today_ist
+from .image_quality import validate_image
 
 HTML_HEADERS = {
-    **HEADERS,
-    "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+    **DEFAULT_HEADERS,
     "Sec-Fetch-Dest": "document",
     "Sec-Fetch-Mode": "navigate",
     "Sec-Fetch-Site": "none",
 }
 
-TIMEZONE = ZoneInfo("Asia/Kolkata")
-
-
-def _today():
-    return datetime.now(TIMEZONE)
+MAX_WORKERS = 6
 
 
 def _download_pdf(session, url, output, referer=None):
     headers = {
-        **HEADERS,
+        **DEFAULT_HEADERS,
         "Accept": "application/pdf,application/octet-stream;q=0.9,*/*;q=0.8",
         "Sec-Fetch-Dest": "document",
         "Sec-Fetch-Mode": "navigate",
@@ -92,37 +86,112 @@ def _find_pdf_link(soup, page_url):
         if href.lower().endswith(".pdf") or "full pdf" in text or "download pdf" in text:
             return href
 
-    html = str(soup)
     matches = re.findall(
-        r"https?://[^\"'\\s<>]+\.pdf(?:\?[^\"'\\s<>]*)?",
-        html,
+        r"https?://[^\"'\s<>]+\.pdf(?:\?[^\"'\s<>]*)?",
+        str(soup),
         re.I,
     )
     return matches[0] if matches else None
 
 
+def _images_to_pdf(image_items, output, prefix):
+    """Validate, deduplicate, convert to JPEG if needed, and assemble into a PDF."""
+    files = []
+    seen = set()
+    try:
+        for page_no, data, width, height, fmt, url in sorted(image_items, key=lambda x: x[0]):
+            digest = hashlib.sha256(data).hexdigest()
+            if digest in seen:
+                raise RuntimeError(f"{prefix}: duplicate image detected on page {page_no}: {url}")
+            seen.add(digest)
+
+            path = Path(f".{prefix}_{page_no:03d}.jpg")
+            if fmt and fmt.upper() in {"JPEG", "JPG"}:
+                path.write_bytes(data)
+            else:
+                with Image.open(BytesIO(data)) as im:
+                    im.convert("RGB").save(path, "JPEG", quality=85, optimize=True)
+            files.append(str(path))
+            print(f"   ✓ Page {page_no:02d} — {width}x{height} — {len(data)/1048576:.2f} MB")
+
+        with output.open("wb") as f:
+            f.write(img2pdf.convert(files))
+        print(f"✅ {prefix.title()} PDF: {output} ({output.stat().st_size/1048576:.2f} MB)")
+        return str(output)
+    finally:
+        for f in files:
+            Path(f).unlink(missing_ok=True)
+
+
 def download_dinalipi():
-    d = _today()
+    d = today_ist()
     date_path = d.strftime("%Y-%m")
     date_name = d.strftime("%d-%m-%Y")
     output = Path(f"Dinalipi_bhubaneswar_{d:%Y-%m-%d}.pdf")
     root_url = "https://www.dinalipiepaper.com/"
-    url = f"https://www.dinalipiepaper.com/media/{date_path}/{date_name}-a.pdf"
 
     print("=" * 60)
     print(f"📰 DINALIPI — BHUBANESWAR — {d:%Y-%m-%d}")
     print("=" * 60)
 
-    session = requests.Session()
-    # Establish the normal public e-paper session first; the PDF endpoint
-    # rejects bare cross-origin requests from some runner IPs.
-    root_response, _ = _page(session, root_url)
-    return _download_pdf(session, url, output, referer=root_response.url)
+    session = build_session()
+    root_response, soup = _page(session, root_url)
+
+    candidates = []
+    found_pdf = _find_pdf_link(soup, root_response.url)
+    if found_pdf and (date_name in found_pdf or date_path in found_pdf or matches_date(root_response.text, d)):
+        candidates.append(found_pdf)
+    candidates.extend([
+        f"https://www.dinalipiepaper.com/media/{date_path}/{date_name}.pdf",
+        f"https://www.dinalipiepaper.com/media/{date_path}/{date_name}-a.pdf",
+    ])
+
+    last_error = None
+    for pdf_url in dict.fromkeys(candidates):
+        try:
+            return _download_pdf(session, pdf_url, output, referer=root_response.url)
+        except Exception as exc:
+            last_error = exc
+    raise RuntimeError(f"Dinalipi: today's PDF unavailable: {last_error}") from last_error
+
+
+def _unwrap_bhaskar_image(raw_url, page_url):
+    u = urljoin(page_url, raw_url)
+    parsed = urlparse(u)
+    if "imageprocessor" in parsed.path.lower():
+        inner = parse_qs(parsed.query).get("image", [None])[0]
+        if inner:
+            return unquote(inner)
+    return u
+
+
+def _bhaskar_page_image(edition_url, page_no):
+    session = build_session()
+    url = edition_url.rstrip("/") + f"/page/{page_no}"
+    resp, soup = _page(session, url, referer=edition_url)
+
+    raw_urls = []
+    for match in re.findall(r"https?://bhaskarepaper\.in/uploads/epaper/[^\"'\s<>]+", resp.text, re.I):
+        raw_urls.append(match)
+    for tag in soup.find_all(["img", "meta"]):
+        val = tag.get("src") or tag.get("data-src") or tag.get("content")
+        if val and "uploads/epaper" in val:
+            raw_urls.append(_unwrap_bhaskar_image(val, resp.url))
+
+    for img_url in dict.fromkeys(raw_urls):
+        r = session.get(img_url, headers={"Referer": resp.url}, timeout=(20, 90))
+        if not r.ok:
+            continue
+        info = validate_image(r.content, r.headers.get("Content-Type", ""))
+        if info:
+            return page_no, r.content, info[0], info[1], info[2], r.url
+
+    raise RuntimeError(f"Odisha Bhaskar: no valid image found for page {page_no}")
 
 
 def download_odisha_bhaskar():
-    d = _today()
-    session = requests.Session()
+    d = today_ist()
+    session = build_session()
     root_urls = (
         "https://bhaskarepaper.in/",
         "https://epaper.odishabhaskar.com/",
@@ -141,67 +210,104 @@ def download_odisha_bhaskar():
             continue
 
         candidates = _unique_links(soup, response.url, r"/edition/\d+/")
-        if not candidates:
-            continue
-
         for href, _ in candidates:
+            if "bhubaneswar" not in href.lower():
+                continue
             try:
                 edition_response, candidate_soup = _page(session, href, response.url)
             except requests.RequestException as exc:
                 last_error = exc
                 continue
 
-            text = candidate_soup.get_text(" ", strip=True).lower()
-            if "odisha bhaskar" not in text or "bhubaneswar" not in text:
+            if not matches_date(edition_response.text, d):
                 continue
 
             edition_url = edition_response.url
             print(f"✓ Edition: {edition_url}")
-            pdf_url = _find_pdf_link(candidate_soup, edition_url)
-            if not pdf_url:
-                continue
-
             output = Path(f"Odisha_Bhaskar_bhubaneswar_{d:%Y-%m-%d}.pdf")
-            try:
-                return _download_pdf(session, pdf_url, output, referer=edition_url)
-            except requests.RequestException as exc:
-                last_error = exc
+
+            pdf_url = _find_pdf_link(candidate_soup, edition_url)
+            if pdf_url:
+                try:
+                    return _download_pdf(session, pdf_url, output, referer=edition_url)
+                except requests.RequestException as exc:
+                    last_error = exc
+
+            page_nums = [int(x) for x in re.findall(r"/page/(\d+)", edition_response.text)]
+            if not page_nums:
+                continue
+            total = max(page_nums)
+            print(f"🔎 Found {total} pages — downloading concurrently...")
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+                items = list(pool.map(lambda n: _bhaskar_page_image(edition_url, n), range(1, total + 1)))
+            return _images_to_pdf(items, output, "bhaskar")
 
     if last_error:
         raise RuntimeError(f"Odisha Bhaskar: could not access current e-paper: {last_error}") from last_error
-    raise RuntimeError("Odisha Bhaskar: Bhubaneswar edition or Full PDF link not found")
+    raise RuntimeError(f"Odisha Bhaskar: today's Bhubaneswar edition ({d:%Y-%m-%d}) not found")
+
+
+def _download_sanchar_image(page_no, img_url, referer):
+    session = build_session()
+    r = session.get(img_url, headers={"Referer": referer}, timeout=(20, 90))
+    r.raise_for_status()
+    info = validate_image(r.content, r.headers.get("Content-Type", ""))
+    if not info:
+        raise RuntimeError(f"Sanchar: page {page_no} image failed validation: {img_url}")
+    return page_no, r.content, info[0], info[1], info[2], r.url
 
 
 def download_sanchar():
-    d = _today()
-    session = requests.Session()
+    d = today_ist()
+    date_iso = d.strftime("%Y-%m-%d")
+    session = build_session()
     root_url = "https://epaper.sanchar.live/"
 
     print("=" * 60)
-    print(f"📰 SANCHAR — {d:%Y-%m-%d}")
+    print(f"📰 SANCHAR — {date_iso}")
     print("=" * 60)
 
     response, soup = _page(session, root_url)
-    candidates = _unique_links(soup, response.url, r"/edition/\d+/sanchar-[^\"'<>]+")
-    if not candidates:
-        raise RuntimeError("Sanchar: no current edition link found")
+    edition_links = _unique_links(soup, response.url, rf"/edition/[^/]+/{re.escape(date_iso)}")
+    if edition_links:
+        edition_url = edition_links[0][0]
+        response, soup = _page(session, edition_url, response.url)
+    elif not matches_date(response.text, d):
+        raise RuntimeError(f"Sanchar: today's edition ({date_iso}) not found")
 
-    edition_url = candidates[0][0]
-    edition_response, edition_soup = _page(session, edition_url, response.url)
-    edition_url = edition_response.url
-    print(f"✓ Edition: {edition_url}")
+    print(f"✓ Edition: {response.url}")
 
-    pdf_url = _find_pdf_link(edition_soup, edition_url)
-    if not pdf_url:
-        raise RuntimeError("Sanchar: PDF link not found")
+    pdf_url = _find_pdf_link(soup, response.url)
+    output = Path(f"Sanchar_{date_iso}.pdf")
+    if pdf_url:
+        return _download_pdf(session, pdf_url, output, referer=response.url)
 
-    output = Path(f"Sanchar_{d:%Y-%m-%d}.pdf")
-    return _download_pdf(session, pdf_url, output, referer=edition_url)
+    master_imgs = list(dict.fromkeys(
+        urljoin(response.url, m)
+        for m in re.findall(
+            r'https?://[^"\'\s<>]+/epaper/edition/[^"\'\s<>]+_page_master\.(?:png|jpe?g|webp)',
+            response.text,
+            re.I,
+        )
+    ))
+    if not master_imgs:
+        raise RuntimeError("Sanchar: no page images or PDF link found")
+
+    print(f"🔎 Found {len(master_imgs)} pages — downloading concurrently...")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        items = list(
+            pool.map(
+                lambda pair: _download_sanchar_image(pair[0], pair[1], response.url),
+                enumerate(master_imgs, 1),
+            )
+        )
+    return _images_to_pdf(items, output, "sanchar")
 
 
 def download_swadhikar():
-    d = _today()
-    session = requests.Session()
+    d = today_ist()
+    session = build_session()
     root_url = "https://www.swadhikar.in/epaper/"
 
     print("=" * 60)
@@ -211,7 +317,10 @@ def download_swadhikar():
     response, soup = _page(session, root_url)
     pdf_url = _find_pdf_link(soup, response.url)
     if not pdf_url:
-        raise RuntimeError("Swadhikar: Full PDF link not found")
+        raise RuntimeError("Swadhikar: Full PDF link not found (publisher /epaper/ directory is empty)")
+
+    if not matches_date(pdf_url, d) and not matches_date(response.text, d):
+        raise RuntimeError(f"Swadhikar: PDF does not match today's date ({d:%Y-%m-%d})")
 
     output = Path(f"Swadhikar_{d:%Y-%m-%d}.pdf")
     return _download_pdf(session, pdf_url, output, referer=response.url)
