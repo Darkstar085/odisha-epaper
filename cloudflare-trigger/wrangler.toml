@@ -1,0 +1,11 @@
+name = "odisha-epaper-trigger"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[triggers]
+crons = ["47 3 * * *"]
+
+[vars]
+GITHUB_REPO = "Darkstar085/odisha-epaper"
+WORKFLOW_FILE = "epaper.yml"
+GITHUB_REF = "main"
