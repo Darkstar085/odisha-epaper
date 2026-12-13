@@ -1,24 +1,10 @@
 {
   "sent": {
-    "sanchar:2026-11-01": {
-      "sent_at": "2026-11-01T10:53:46.093491Z",
-      "sha256": "e4fa06f72dde5eb88403f02336733c9e5d164fc8b648b3eb814577d1228de03b",
-      "pages": null,
-      "size_mb": 25.97,
-      "uploader": "bot"
-    },
     "swadhikar:2026-12-07": {
       "sent_at": "2026-12-07T14:20:09.049165Z",
       "sha256": "df48c5e2e2680700efa95fba34698b60a7eb55a8c9b743b77ed6bfac25ba039b",
       "pages": null,
       "size_mb": 3.15,
-      "uploader": "bot"
-    },
-    "pragativadi:2026-12-08": {
-      "sent_at": "2026-12-08T14:58:32.491803Z",
-      "sha256": "f66eaec512d63acaee7a453c972e4cdd74ae56a9da33bcfd9f3d4efed92bbaca",
-      "pages": null,
-      "size_mb": 17.04,
       "uploader": "bot"
     },
     "dharitri:2026-12-13": {
@@ -62,17 +48,31 @@
       "pages": 16,
       "size_mb": 15.89,
       "uploader": "bot"
+    },
+    "pragativadi:2026-12-13": {
+      "sent_at": "2026-12-13T07:41:07.032403Z",
+      "sha256": "9d4de4a008722e3a946cdfa2bea07035762a9d22b81525172ec49270211b5b9e",
+      "pages": 20,
+      "size_mb": 22.47,
+      "uploader": "bot"
+    },
+    "sanchar:2026-12-13": {
+      "sent_at": "2026-12-13T07:41:22.915431Z",
+      "sha256": "8236e0e39a7cf1da63f151a6f3c1942d89896e8671e6a4e46c4cac54ba834677",
+      "pages": 12,
+      "size_mb": 27.33,
+      "uploader": "bot"
     }
   },
   "hashes": {
-    "e4fa06f72dde5eb88403f02336733c9e5d164fc8b648b3eb814577d1228de03b": "sanchar:2026-11-01",
     "df48c5e2e2680700efa95fba34698b60a7eb55a8c9b743b77ed6bfac25ba039b": "swadhikar:2026-12-07",
-    "f66eaec512d63acaee7a453c972e4cdd74ae56a9da33bcfd9f3d4efed92bbaca": "pragativadi:2026-12-08",
     "34d7141efff3507892cab317697606e110cd187c81bae46901543ea3696ab707": "dharitri:2026-12-13",
     "bd2f4d5a7f7d4762cb5226aa9611015ad141f6424decd10cbd260298f2f686df": "samaja:2026-12-13",
     "ba808a05e43b5fbc88439ad85519da2766340c643ae72bcb30b2588e119c36c2": "sambad:2026-12-13",
     "661cf1ebc54b4669bffb1ecb0529e677b183f84352344d698e680cd597d5baba": "prameya:2026-12-13",
     "80f7b6140579ad583ab98af6756ed189a3fb299e45a6bdf4accc88fb2a7194ce": "dinalipi:2026-12-13",
-    "1f72b3dbed20f04c86f3bf5038d1a24d093b1a342b555d1d8bd95703358e4dc6": "odisha bhaskar:2026-12-13"
+    "1f72b3dbed20f04c86f3bf5038d1a24d093b1a342b555d1d8bd95703358e4dc6": "odisha bhaskar:2026-12-13",
+    "9d4de4a008722e3a946cdfa2bea07035762a9d22b81525172ec49270211b5b9e": "pragativadi:2026-12-13",
+    "8236e0e39a7cf1da63f151a6f3c1942d89896e8671e6a4e46c4cac54ba834677": "sanchar:2026-12-13"
   }
 }
