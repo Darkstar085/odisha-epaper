@@ -2,12 +2,23 @@ import os
 from pathlib import Path
 import pymupdf
 
-
-MAX_BOT_API_MB = 49.0
+MAX_BOT_API_MB = 48.5
 
 
 def pdf_size_mb(path):
     return Path(path).stat().st_size / (1024 * 1024)
+
+
+def _save_optimized(source, dest):
+    source.save(
+        dest,
+        garbage=4,
+        clean=True,
+        deflate=True,
+        deflate_images=True,
+        deflate_fonts=True,
+        use_objstms=True,
+    )
 
 
 def compress_pdf_for_upload(pdf_path, max_mb=MAX_BOT_API_MB):
@@ -18,22 +29,25 @@ def compress_pdf_for_upload(pdf_path, max_mb=MAX_BOT_API_MB):
         return str(path), False
 
     attempts = (
-        (200, 68),
-        (170, 60),
-        (150, 52),
-        (130, 45),
+        (220, 78),
+        (200, 75),
+        (180, 70),
+        (160, 66),
+        (140, 60),
+        (125, 55),
     )
 
     best_path = path
     best_size = original_size
 
     for dpi, quality in attempts:
-        temp = path.with_name(f".{path.stem}_compressed_{dpi}.pdf")
+        label = f"{dpi}dpi_q{quality}"
+        temp = path.with_name(f".{path.stem}_compressed_{label}.pdf")
         source = pymupdf.open(path)
         try:
             page_count = source.page_count
             source.rewrite_images(
-                dpi_threshold=dpi + 40,
+                dpi_threshold=dpi + 10,
                 dpi_target=dpi,
                 quality=quality,
                 lossy=True,
@@ -42,15 +56,7 @@ def compress_pdf_for_upload(pdf_path, max_mb=MAX_BOT_API_MB):
                 color=True,
                 gray=True,
             )
-            source.save(
-                temp,
-                garbage=4,
-                clean=True,
-                deflate=True,
-                deflate_images=True,
-                deflate_fonts=True,
-                use_objstms=True,
-            )
+            _save_optimized(source, temp)
         finally:
             source.close()
 
@@ -79,18 +85,13 @@ def compress_pdf_for_upload(pdf_path, max_mb=MAX_BOT_API_MB):
                 pass
 
         if best_size <= max_mb:
+            print(f"   ✓ Matched {label}: {best_size:.2f} MB")
             break
 
     if best_path != path:
         os.replace(best_path, path)
-        print(
-            f"🗜 PDF compressed: {original_size:.2f} MB → "
-            f"{pdf_size_mb(path):.2f} MB"
-        )
+        print(f"🗜 PDF compressed: {original_size:.2f} MB → {pdf_size_mb(path):.2f} MB")
         return str(path), True
 
-    print(
-        f"⚠ PDF remains {original_size:.2f} MB after compression attempts; "
-        "Telethon fallback will be used."
-    )
+    print(f"⚠ PDF remains {original_size:.2f} MB after compression attempts (limit {max_mb} MB).")
     return str(path), False

@@ -332,7 +332,7 @@ def download_prameya():
                 im.save(
                     fn,
                     "JPEG",
-                    quality=75,
+                    quality=60,
                     optimize=True,
                     progressive=True,
                 )

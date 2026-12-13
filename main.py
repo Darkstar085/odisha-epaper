@@ -128,7 +128,7 @@ def main():
                     pdf_hash,
                     pages=pages,
                     size_mb=size_mb,
-                    uploader="telethon" if size_mb >= 50 else "bot",
+                    uploader="bot",
                 )
                 print(f"💾 Delivery state saved: {key}")
                 succeeded.append(name)
