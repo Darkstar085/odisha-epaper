@@ -36,6 +36,8 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          EPAPER_RELAY_URL: ${{ secrets.EPAPER_RELAY_URL }}
+          EPAPER_RELAY_TOKEN: ${{ secrets.EPAPER_RELAY_TOKEN }}
         run: python -u main.py
 
       - name: Persist delivery state

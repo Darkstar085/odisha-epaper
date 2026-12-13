@@ -1,11 +1,19 @@
+import os
+import socket
 import sys
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote, urlparse
 
 import requests
+import urllib3.util.connection
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+# Force IPv4 so GitHub Actions runners without IPv6 routing never hit Errno 101.
+urllib3.util.connection.allowed_gai_family = lambda: socket.AF_INET
+
 IST = timezone(timedelta(hours=5, minutes=30))
+RELAY_HOSTS = frozenset({"epaper.pragativadi.com", "epaper.sanchar.live"})
 
 DEFAULT_HEADERS = {
     "User-Agent": (
@@ -16,6 +24,25 @@ DEFAULT_HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
 }
+
+
+class _RelayAdapter(HTTPAdapter):
+    def __init__(self, relay_url, relay_token, *args, **kwargs):
+        self.relay_url = relay_url.rstrip("/")
+        self.relay_token = relay_token
+        super().__init__(*args, **kwargs)
+
+    def send(self, request, **kwargs):
+        original_url = request.url
+        parsed = urlparse(original_url)
+        if parsed.hostname in RELAY_HOSTS:
+            request = request.copy()
+            request.url = f"{self.relay_url}/?url={quote(original_url, safe='')}"
+            request.headers["Authorization"] = f"Bearer {self.relay_token}"
+            resp = super().send(request, **kwargs)
+            resp.url = resp.headers.get("X-Final-URL") or original_url
+            return resp
+        return super().send(request, **kwargs)
 
 
 def today_ist():
@@ -43,7 +70,14 @@ def build_session(retries=3, backoff_factor=0.8, headers=None):
         allowed_methods=frozenset({"GET", "HEAD"}),
         raise_on_status=False,
     )
-    adapter = HTTPAdapter(max_retries=retry, pool_connections=16, pool_maxsize=16)
+    relay_url = os.getenv("EPAPER_RELAY_URL", "").strip()
+    relay_token = os.getenv("EPAPER_RELAY_TOKEN", "").strip()
+    if relay_url and relay_token:
+        adapter = _RelayAdapter(
+            relay_url, relay_token, max_retries=retry, pool_connections=16, pool_maxsize=16
+        )
+    else:
+        adapter = HTTPAdapter(max_retries=retry, pool_connections=16, pool_maxsize=16)
     session.mount("https://", adapter)
     session.mount("http://", adapter)
     session.headers.update(headers or DEFAULT_HEADERS)
