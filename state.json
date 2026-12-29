@@ -55,14 +55,6 @@
       "pages": 12,
       "size_mb": 28.18,
       "uploader": "bot"
-    },
-    "swadhikar:2026-12-29": {
-      "sent_at": "2026-12-29T03:53:36.096849Z",
-      "sha256": "70d630c7898f796cd8d2ef6a45429878f0686bd2e0fe9766d8ab19f9d5eabfc7",
-      "pages": 8,
-      "size_mb": 3.1,
-      "uploader": "duplicate-skip",
-      "duplicate_of": "swadhikar:2026-12-28"
     }
   },
   "hashes": {
@@ -73,7 +65,6 @@
     "6f55980003870ec06ab33f01f9f32843ddd93172874c697207611b3dacd86c57": "prameya:2026-12-29",
     "5a4f56ca734400008d317c816c962054fc4a688e2cda98cc7ee7e994275635aa": "dinalipi:2026-12-29",
     "34725af97a470776f8d149a4f68a3f28c5074ca1f8020ea2d9acc2b70fff46b9": "odisha bhaskar:2026-12-29",
-    "591bbf6292ddd7d7cea2e88d36263c7a82af63bc79b256d448b12c1dd908baf7": "sanchar:2026-12-29",
-    "70d630c7898f796cd8d2ef6a45429878f0686bd2e0fe9766d8ab19f9d5eabfc7": "swadhikar:2026-12-29"
+    "591bbf6292ddd7d7cea2e88d36263c7a82af63bc79b256d448b12c1dd908baf7": "sanchar:2026-12-29"
   }
 }

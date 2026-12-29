@@ -104,17 +104,7 @@ def main():
 
             owner = hash_owner(state, pdf_hash)
             if owner:
-                print(f"⏭ Exact PDF already sent under: {owner}")
-                record_sent(
-                    state,
-                    name,
-                    today,
-                    pdf_hash,
-                    pages=pages,
-                    size_mb=size_mb,
-                    uploader="duplicate-skip",
-                    duplicate_of=owner,
-                )
+                print(f"⏭ Exact PDF already sent under: {owner} (will retry on next run)")
                 skipped.append(name)
                 continue
 
