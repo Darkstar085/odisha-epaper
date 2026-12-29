@@ -258,6 +258,41 @@ def _download_sanchar_image(page_no, img_url, referer):
     return page_no, r.content, info[0], info[1], info[2], r.url
 
 
+def _extract_sanchar_pages(soup, page_url, raw_text):
+    pattern = re.compile(r"/epaper/edition/[^\"'\s<>]+_page_master\.(?:png|jpe?g|webp)$", re.I)
+    pages = {}
+
+    for anchor in soup.select("a.pagethumb[href]"):
+        img = anchor.find("img")
+        src = (img.get("src") or img.get("data-src") or "") if img else ""
+        full_img = urljoin(page_url, src)
+        if not pattern.search(urlparse(full_img).path):
+            continue
+        href_path = urlparse(urljoin(page_url, anchor["href"])).path.rstrip("/")
+        match = re.search(r"/page/(\d+)$", href_path)
+        page_no = int(match.group(1)) if match else 1
+        pages.setdefault(page_no, full_img)
+
+    if pages:
+        current_match = re.search(r"/page/(\d+)$", urlparse(page_url).path.rstrip("/"))
+        current_page = int(current_match.group(1)) if current_match else 1
+        if current_page not in pages:
+            og = soup.find("meta", attrs={"property": "og:image"})
+            og_url = urljoin(page_url, og["content"]) if og and og.get("content") else ""
+            if og_url and pattern.search(urlparse(og_url).path):
+                pages[current_page] = og_url
+        return [pages[n] for n in sorted(pages)]
+
+    return list(dict.fromkeys(
+        urljoin(page_url, m)
+        for m in re.findall(
+            r'https?://[^"\'\s<>]+/epaper/edition/[^"\'\s<>]+_page_master\.(?:png|jpe?g|webp)',
+            raw_text,
+            re.I,
+        )
+    ))
+
+
 def download_sanchar():
     d = today_ist()
     date_iso = d.strftime("%Y-%m-%d")
@@ -269,9 +304,10 @@ def download_sanchar():
     print("=" * 60)
 
     response, soup = _page(session, root_url)
-    edition_links = _unique_links(soup, response.url, rf"/edition/[^/]+/{re.escape(date_iso)}")
+    edition_links = _unique_links(soup, response.url, rf"/edition/[^/]+/{re.escape(date_iso)}(?:$|/page/\d+)")
     if edition_links:
-        edition_url = edition_links[0][0]
+        base_links = [link for link, _ in edition_links if "/page/" not in urlparse(link).path]
+        edition_url = base_links[0] if base_links else edition_links[0][0]
         response, soup = _page(session, edition_url, response.url)
     elif not matches_date(response.text, d):
         raise RuntimeError(f"Sanchar: today's edition ({date_iso}) not found")
@@ -283,14 +319,7 @@ def download_sanchar():
     if pdf_url:
         return _download_pdf(session, pdf_url, output, referer=response.url)
 
-    master_imgs = list(dict.fromkeys(
-        urljoin(response.url, m)
-        for m in re.findall(
-            r'https?://[^"\'\s<>]+/epaper/edition/[^"\'\s<>]+_page_master\.(?:png|jpe?g|webp)',
-            response.text,
-            re.I,
-        )
-    ))
+    master_imgs = _extract_sanchar_pages(soup, response.url, response.text)
     if not master_imgs:
         raise RuntimeError("Sanchar: no page images or PDF link found")
 
