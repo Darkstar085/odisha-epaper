@@ -22,7 +22,7 @@ For each paper, `main.py`:
 
 - Skips editions already recorded in `state.json` for the current IST date.
 - Downloads the PDF directly or assembles validated page images into a PDF in page order.
-- Compresses PDFs over 48.5 MB, and splits oversized editions into parts so they fit Telegram's 50 MB Bot API limit.
+- Compresses PDFs over 48 MB down toward a 45 MB target, and splits files that remain over 49.25 MB into parts so they fit Telegram's 50 MB Bot API limit.
 - Checks the file SHA-256 against the last sent edition to avoid reposting stale files. Duplicate matches are skipped without locking the date, so late uploads get picked up on the next run.
 - Uploads to Telegram with retry and `retry_after` handling, then updates `state.json`.
 

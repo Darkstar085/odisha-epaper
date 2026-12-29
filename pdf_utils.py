@@ -2,7 +2,9 @@ import os
 from pathlib import Path
 import pymupdf
 
-MAX_BOT_API_MB = 48.5
+COMPRESS_TRIGGER_MB = 48.0
+TARGET_SAFE_MB = 45.0
+MAX_BOT_API_MB = 49.25
 
 
 def pdf_size_mb(path):
@@ -10,6 +12,10 @@ def pdf_size_mb(path):
 
 
 def _save_optimized(source, dest):
+    try:
+        source.subset_fonts()
+    except Exception:
+        pass
     source.save(
         dest,
         garbage=4,
@@ -21,26 +27,26 @@ def _save_optimized(source, dest):
     )
 
 
-def compress_pdf_for_upload(pdf_path, max_mb=MAX_BOT_API_MB):
+def compress_pdf_for_upload(pdf_path, trigger_mb=COMPRESS_TRIGGER_MB, target_mb=TARGET_SAFE_MB, max_mb=MAX_BOT_API_MB):
     path = Path(pdf_path)
     original_size = pdf_size_mb(path)
 
-    if original_size <= max_mb:
+    if original_size <= trigger_mb:
         return str(path), False
 
     attempts = (
         (220, 78),
-        (200, 75),
-        (180, 70),
-        (160, 66),
-        (140, 60),
-        (125, 55),
+        (195, 74),
+        (170, 68),
+        (150, 62),
     )
+    ratio = target_mb / original_size
+    start_idx = 0 if ratio >= 0.85 else (1 if ratio >= 0.72 else 2)
 
     best_path = path
     best_size = original_size
 
-    for dpi, quality in attempts:
+    for dpi, quality in attempts[start_idx:]:
         label = f"{dpi}dpi_q{quality}"
         temp = path.with_name(f".{path.stem}_compressed_{label}.pdf")
         source = pymupdf.open(path)
@@ -52,7 +58,7 @@ def compress_pdf_for_upload(pdf_path, max_mb=MAX_BOT_API_MB):
                 quality=quality,
                 lossy=True,
                 lossless=True,
-                bitonal=True,
+                bitonal=False,
                 color=True,
                 gray=True,
             )
@@ -77,8 +83,8 @@ def compress_pdf_for_upload(pdf_path, max_mb=MAX_BOT_API_MB):
         except Exception:
             temp.unlink(missing_ok=True)
 
-        if best_size <= max_mb:
-            print(f"   ✓ Matched {label}: {best_size:.2f} MB")
+        if best_size <= target_mb:
+            print(f"   ✓ Matched {label}: {best_size:.2f} MB (target {target_mb:.2f} MB)")
             break
 
     if best_path != path and best_size <= max_mb:
@@ -89,7 +95,7 @@ def compress_pdf_for_upload(pdf_path, max_mb=MAX_BOT_API_MB):
     if best_path != path:
         best_path.unlink(missing_ok=True)
 
-    print(f"⚠ PDF remains {original_size:.2f} MB after compression attempts (limit {max_mb} MB).")
+    print(f"⚠ PDF remains {original_size:.2f} MB after compression attempts (limit {max_mb:.2f} MB).")
     return str(path), False
 
 
