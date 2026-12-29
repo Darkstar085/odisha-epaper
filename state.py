@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-STATE_FILE = Path("state.json")
+STATE_FILE = Path(__file__).resolve().with_name("state.json")
 
 
 def _paper_from_key(key):
@@ -39,8 +39,14 @@ def load_state():
         print("⚠ state.json could not be read; starting with empty state.")
         return {"sent": {}, "hashes": {}}
 
-    data.setdefault("sent", {})
-    data.setdefault("hashes", {})
+    if not isinstance(data, dict):
+        print("⚠ state.json root is not an object; starting with empty state.")
+        return {"sent": {}, "hashes": {}}
+
+    if not isinstance(data.get("sent"), dict):
+        data["sent"] = {}
+    if not isinstance(data.get("hashes"), dict):
+        data["hashes"] = {}
     before_sent = dict(data["sent"])
     before_hashes = dict(data["hashes"])
     cleaned = _latest_only(data)
@@ -79,15 +85,23 @@ def _remove_previous_paper_state(state, name, keep_key):
 
     for pdf_hash in old_hashes:
         if state["hashes"].get(pdf_hash) in old_keys:
-            state["hashes"].pop(pdf_hash, None)
+            remaining = next(
+                (k for k, v in state["sent"].items() if v.get("sha256") == pdf_hash),
+                None,
+            )
+            if remaining:
+                state["hashes"][pdf_hash] = remaining
+            else:
+                state["hashes"].pop(pdf_hash, None)
 
 
 def record_sent(state, name, date, pdf_hash, pages=None, size_mb=None, uploader="bot", duplicate_of=None):
     key = edition_key(name, date)
+    owner_sent_at = state["sent"].get(duplicate_of, {}).get("sent_at") if duplicate_of else None
     _remove_previous_paper_state(state, name, key)
 
     record = {
-        "sent_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "sent_at": owner_sent_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "sha256": pdf_hash,
         "pages": pages,
         "size_mb": round(size_mb, 2) if size_mb is not None else None,
@@ -95,8 +109,6 @@ def record_sent(state, name, date, pdf_hash, pages=None, size_mb=None, uploader=
     }
     if duplicate_of:
         record["duplicate_of"] = duplicate_of
-        owner_record = state["sent"].get(duplicate_of, {})
-        record["sent_at"] = owner_record.get("sent_at", record["sent_at"])
 
     state["sent"][key] = record
     state["hashes"][pdf_hash] = key

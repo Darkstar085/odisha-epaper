@@ -63,35 +63,31 @@ def compress_pdf_for_upload(pdf_path, max_mb=MAX_BOT_API_MB):
         try:
             candidate_size = pdf_size_mb(temp)
             if candidate_size < best_size:
-                check = pymupdf.open(temp)
-                valid_pages = check.page_count == page_count
-                check.close()
+                with pymupdf.open(temp) as check:
+                    valid_pages = check.page_count == page_count
                 if valid_pages:
                     if best_path != path:
-                        try:
-                            os.remove(best_path)
-                        except OSError:
-                            pass
+                        best_path.unlink(missing_ok=True)
                     best_path = temp
                     best_size = candidate_size
                 else:
-                    os.remove(temp)
+                    temp.unlink(missing_ok=True)
             else:
-                os.remove(temp)
+                temp.unlink(missing_ok=True)
         except Exception:
-            try:
-                os.remove(temp)
-            except OSError:
-                pass
+            temp.unlink(missing_ok=True)
 
         if best_size <= max_mb:
             print(f"   ✓ Matched {label}: {best_size:.2f} MB")
             break
 
-    if best_path != path:
+    if best_path != path and best_size <= max_mb:
         os.replace(best_path, path)
         print(f"🗜 PDF compressed: {original_size:.2f} MB → {pdf_size_mb(path):.2f} MB")
         return str(path), True
+
+    if best_path != path:
+        best_path.unlink(missing_ok=True)
 
     print(f"⚠ PDF remains {original_size:.2f} MB after compression attempts (limit {max_mb} MB).")
     return str(path), False
@@ -111,12 +107,13 @@ def split_pdf_for_upload(pdf_path, max_mb=MAX_BOT_API_MB):
         def _write_range(start, end):
             idx = len(parts) + 1
             out = path.with_name(f"{path.stem}_part{idx}.pdf")
-            doc = pymupdf.open()
             try:
-                doc.insert_pdf(src, from_page=start, to_page=end)
-                _save_optimized(doc, out)
-            finally:
-                doc.close()
+                with pymupdf.open() as doc:
+                    doc.insert_pdf(src, from_page=start, to_page=end)
+                    _save_optimized(doc, out)
+            except Exception:
+                out.unlink(missing_ok=True)
+                raise
 
             if pdf_size_mb(out) > max_mb and end > start:
                 out.unlink(missing_ok=True)
@@ -126,7 +123,14 @@ def split_pdf_for_upload(pdf_path, max_mb=MAX_BOT_API_MB):
             else:
                 parts.append(str(out))
 
-        _write_range(0, src.page_count - 1)
+        try:
+            mid = (src.page_count - 1) // 2
+            _write_range(0, mid)
+            _write_range(mid + 1, src.page_count - 1)
+        except Exception:
+            for p in parts:
+                Path(p).unlink(missing_ok=True)
+            raise
     finally:
         src.close()
 

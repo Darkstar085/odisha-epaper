@@ -2,7 +2,7 @@ import hashlib
 import os
 import sys
 
-from pypdf import PdfReader
+import pymupdf
 
 from pdf_utils import compress_pdf_for_upload, split_pdf_for_upload
 from scrapers.additional import (
@@ -37,10 +37,8 @@ def sha256_file(path):
 
 
 def _pdf_page_count(path):
-    try:
-        return len(PdfReader(path).pages)
-    except Exception:
-        return None
+    with pymupdf.open(path) as doc:
+        return doc.page_count
 
 
 def main():
@@ -93,11 +91,13 @@ def main():
                 failed.append(f"{name}: no PDF generated")
                 continue
 
+            pages = _pdf_page_count(pdf_file)
+            if pages < 1:
+                raise RuntimeError(f"{name}: generated PDF contains no pages")
             pdf_file, _ = compress_pdf_for_upload(pdf_file)
 
             pdf_hash = sha256_file(pdf_file)
             size_mb = os.path.getsize(pdf_file) / (1024 * 1024)
-            pages = _pdf_page_count(pdf_file)
 
             print(f"🔐 SHA-256: {pdf_hash}")
             print(f"📦 File size: {size_mb:.2f} MB ({pages or '?'} pages)")
@@ -166,8 +166,7 @@ def main():
     if failed:
         for item in failed:
             print(f"   ✗ {item}")
-        if not succeeded and not skipped:
-            sys.exit(1)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -33,37 +33,55 @@ def send_pdf_to_telegram(pdf_path, caption):
         return False
 
     url = f"https://api.telegram.org/bot{token}/sendDocument"
-    session = build_session(retries=2, backoff_factor=1.5)
 
-    for attempt in range(1, 4):
-        try:
-            with open(pdf_path, "rb") as file:
-                response = session.post(
-                    url,
-                    data={
-                        "chat_id": chat_id,
-                        "caption": caption,
-                        "parse_mode": "HTML",
-                    },
-                    files={
-                        "document": (
-                            Path(pdf_path).name,
-                            file,
-                            "application/pdf",
-                        )
-                    },
-                    timeout=600,
-                )
+    with build_session(retries=0) as session:
+        for attempt in range(1, 4):
+            retry_wait = 3 * attempt
+            try:
+                with open(pdf_path, "rb") as file:
+                    response = session.post(
+                        url,
+                        data={
+                            "chat_id": chat_id,
+                            "caption": caption,
+                            "parse_mode": "HTML",
+                        },
+                        files={
+                            "document": (
+                                Path(pdf_path).name,
+                                file,
+                                "application/pdf",
+                            )
+                        },
+                        timeout=(15, 300),
+                    )
 
-            if response.ok:
-                print("✅ Telegram Bot API upload succeeded.")
-                return True
+                if response.ok:
+                    payload = None
+                    try:
+                        payload = response.json()
+                    except ValueError:
+                        pass
+                    if isinstance(payload, dict) and payload.get("ok") is True:
+                        print("✅ Telegram Bot API upload succeeded.")
+                        return True
+                    print(f"❌ Telegram Bot API returned non-OK body (attempt {attempt}/3).")
+                    return False
 
-            print(f"❌ Telegram Bot API upload failed (attempt {attempt}/3): {response.text}")
-            if response.status_code not in (429, 500, 502, 503, 504):
-                return False
-        except requests.RequestException as exc:
-            print(f"❌ Telegram Bot API request failed (attempt {attempt}/3): {exc}")
-        if attempt < 3:
-            time.sleep(3 * attempt)
+                safe_body = response.text.replace(token, "***")[:300]
+                print(f"❌ Telegram Bot API upload failed (attempt {attempt}/3): HTTP {response.status_code} {safe_body}")
+                if response.status_code == 429:
+                    try:
+                        retry_after = int(response.json().get("parameters", {}).get("retry_after", 0))
+                        if retry_after > 0:
+                            retry_wait = min(retry_after + 1, 90)
+                    except (ValueError, TypeError, AttributeError):
+                        pass
+                if response.status_code not in (429, 500, 502, 503, 504):
+                    return False
+            except requests.RequestException as exc:
+                safe_err = str(exc).replace(token, "***")
+                print(f"❌ Telegram Bot API request failed (attempt {attempt}/3): {type(exc).__name__}: {safe_err}")
+            if attempt < 3:
+                time.sleep(retry_wait)
     return False
