@@ -1,40 +1,35 @@
-# 📰 Odisha E-Paper
+# Odisha E-Paper
 
-Automated daily downloader and Telegram publisher for major Odisha newspapers.
+Downloads daily e-papers from nine Odisha newspapers and posts them to Telegram through GitHub Actions.
 
-### Newspapers
+## Newspapers
 
-- 📰 Samaja
-- 📰 Sambad
-- 📰 Dharitri
-- 📰 Pragativadi
-- 📰 Prameya
-- 📰 Dinalipi
-- 📰 Odisha Bhaskar
-- 📰 Sanchar
-- 📰 Swadhikar
+- Samaja (Bhubaneswar)
+- Sambad (Bhubaneswar)
+- Dharitri (Bhubaneswar)
+- Pragativadi (Twin City)
+- Prameya (Bhubaneswar)
+- Dinalipi (Bhubaneswar)
+- Odisha Bhaskar (Bhubaneswar)
+- Sanchar (Bhubaneswar)
+- Swadhikar (Odisha)
 
-### Features
+## How it works
 
-- 📥 Automatic daily e-paper downloads
-- 📄 PDF generation and compression
-- 🔄 Retry support for unavailable editions
-- 🛡️ Duplicate protection with state tracking
-- 🔐 SHA-256 verification
-- 🤖 Automatic Telegram publishing
-- ⚙️ GitHub Actions automation
-- 🧹 Monthly Actions cleanup
+A Cloudflare Worker triggers the daily GitHub Actions workflow and relays requests to hosts that block runner IPs (`epaper.pragativadi.com`, `epaper.sanchar.live`).
 
-### Telegram
+For each paper, `main.py`:
 
-Daily editions are published here:
+- Skips editions already recorded in `state.json` for the current IST date.
+- Downloads the PDF directly or assembles validated page images into a PDF in page order.
+- Compresses PDFs over 48.5 MB, and splits oversized editions into parts so they fit Telegram's 50 MB Bot API limit.
+- Checks the file SHA-256 against the last sent edition to avoid reposting stale files. Duplicate matches are skipped without locking the date, so late uploads get picked up on the next run.
+- Uploads to Telegram with retry and `retry_after` handling, then updates `state.json`.
 
-👉 https://t.me/odisha_newspaper
+## Telegram
 
-### Disclaimer
+Daily editions are posted at https://t.me/odisha_newspaper.
 
-Newspaper content belongs to their respective publishers.  
-This project is intended for personal/educational automation.
+## Disclaimer
 
----
-Made with ❤️ for Odisha
+All newspaper content belongs to its respective publisher. This repository is for personal and educational automation only.
