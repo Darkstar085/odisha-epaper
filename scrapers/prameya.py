@@ -83,7 +83,9 @@ def _extract_image_candidates(html, page_url, page_no):
                 add(attrs[key], area_score + 120, f"{key} {w}x{h}")
         if attrs.get("srcset"):
             for item in str(attrs["srcset"]).split(","):
-                add(item.strip().split()[0], area_score + 100, "srcset")
+                parts = item.strip().split()
+                if parts:
+                    add(parts[0], area_score + 100, "srcset")
 
     for tag in soup.find_all("meta"):
         prop = (tag.get("property") or tag.get("name") or "").lower()
@@ -264,7 +266,12 @@ def download_prameya():
     out = Path(f"Prameya_{d:%Y%m%d}.pdf")
     files, seen = [], set()
     session = build_session()
-    targets = [d.strftime("%d %b, %Y").lower(), d.strftime("%d %B, %Y").lower()]
+    targets = [
+        d.strftime("%d %b, %Y").lower(),
+        d.strftime("%d %B, %Y").lower(),
+        f"{d.day} {d:%b}, {d.year}".lower(),
+        f"{d.day} {d:%B}, {d.year}".lower(),
+    ]
     print("=" * 60)
     print(f"📰 PRAMEYA — BHUBANESWAR — {d:%Y-%m-%d}")
     print("=" * 60)

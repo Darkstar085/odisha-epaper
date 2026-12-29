@@ -105,7 +105,9 @@ def image_candidates(html, page_url_value, page_no):
                 urls.append(attrs[key])
         if attrs.get("srcset"):
             for item in attrs["srcset"].split(","):
-                urls.append(item.strip().split(" ")[0])
+                parts = item.strip().split()
+                if parts:
+                    urls.append(parts[0])
 
         try:
             w = int(attrs.get("width", 0) or 0)
@@ -123,7 +125,7 @@ def image_candidates(html, page_url_value, page_no):
 
     for script in soup.find_all("script"):
         text = script.string or script.get_text() or ""
-        for match in re.findall(r"(?:https?:)?//[^\"'\\s]+\.(?:jpe?g|png|webp)(?:\?[^\"'\\s]+)?", text, re.I):
+        for match in re.findall(r"(?:https?:)?//[^\"'\s]+\.(?:jpe?g|png|webp)(?:\?[^\"'\s]+)?", text, re.I):
             add(match, 60, "script")
         for match in re.findall(r"[\"']([^\"']+\.(?:jpe?g|png|webp)(?:\?[^\"']*)?)[\"']", text, re.I):
             add(match, 50, "script")
@@ -215,7 +217,15 @@ def find_page_images(session, edition_url, edition_html):
 
 
 def make_pdf(pages, output_pdf):
-    ordered = [data for _, _, data, *_ in sorted(pages, key=lambda x: x[0])]
+    ordered = []
+    for _, _, data, _, _, fmt in sorted(pages, key=lambda x: x[0]):
+        if fmt and fmt.upper() in {"JPEG", "JPG"}:
+            ordered.append(data)
+        else:
+            buf = BytesIO()
+            with Image.open(BytesIO(data)) as im:
+                im.convert("RGB").save(buf, "JPEG", quality=85, optimize=True)
+            ordered.append(buf.getvalue())
     with output_pdf.open("wb") as f:
         f.write(img2pdf.convert(ordered))
 

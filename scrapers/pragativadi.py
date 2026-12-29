@@ -62,19 +62,15 @@ def _page_variants(edition, page_no):
 
 
 def _find_total_pages(html):
+    soup = BeautifulSoup(html, "html.parser")
     nums = set()
 
-    for match in re.finditer(r"(?:Page\s*(?:No\.?)?\s*|pageno=)(\d+)", html, re.I):
-        nums.add(int(match.group(1)))
+    for text in soup.stripped_strings:
+        for match in re.finditer(r"\bPage\s*(?:No\.?\s*)?(\d{1,3})\b", text, re.I):
+            nums.add(int(match.group(1)))
 
-    for match in re.finditer(r"/page/(\d+)", html, re.I):
+    for match in re.finditer(r"(?:/page/|pageno=)(\d{1,3})\b", html, re.I):
         nums.add(int(match.group(1)))
-
-    if not nums:
-        for text in BeautifulSoup(html, "html.parser").stripped_strings:
-            m = re.fullmatch(r"Page\s+No\s+(\d{1,3})", text)
-            if m:
-                nums.add(int(m.group(1)))
 
     return max(nums) if nums else 0
 
@@ -154,9 +150,14 @@ def download_pragativadi():
                 )
             seen.add(selected.digest)
 
-            ext = "jpg" if selected.fmt.upper() in {"JPEG", "JPG"} else selected.fmt.lower()
-            fn = Path(f"pragativadi_page_{page_no:02d}.{ext}")
-            fn.write_bytes(selected.data)
+            fn = Path(f"pragativadi_page_{page_no:02d}.jpg")
+            if selected.fmt.upper() in {"JPEG", "JPG"}:
+                fn.write_bytes(selected.data)
+            else:
+                from io import BytesIO
+                from PIL import Image
+                with Image.open(BytesIO(selected.data)) as im:
+                    im.convert("RGB").save(fn, "JPEG", quality=85, optimize=True)
             files.append(str(fn))
 
             print(

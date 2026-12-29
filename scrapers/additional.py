@@ -82,8 +82,12 @@ def _unique_links(soup, base_url, pattern):
 def _find_pdf_link(soup, page_url):
     for anchor in soup.find_all("a", href=True):
         href = urljoin(page_url, anchor["href"])
+        if urlparse(href).path.lower().endswith(".pdf"):
+            return href
+    for anchor in soup.find_all("a", href=True):
+        href = urljoin(page_url, anchor["href"])
         text = anchor.get_text(" ", strip=True).lower()
-        if href.lower().endswith(".pdf") or "full pdf" in text or "download pdf" in text:
+        if ("full pdf" in text or "download pdf" in text) and urlparse(href).scheme in {"http", "https"}:
             return href
 
     matches = re.findall(
@@ -179,7 +183,10 @@ def _bhaskar_page_image(edition_url, page_no):
             raw_urls.append(_unwrap_bhaskar_image(val, resp.url))
 
     for img_url in dict.fromkeys(raw_urls):
-        r = session.get(img_url, headers={"Referer": resp.url}, timeout=(20, 90))
+        try:
+            r = session.get(img_url, headers={"Referer": resp.url}, timeout=(20, 90))
+        except requests.RequestException:
+            continue
         if not r.ok:
             continue
         info = validate_image(r.content, r.headers.get("Content-Type", ""))
@@ -281,16 +288,21 @@ def _extract_sanchar_pages(soup, page_url, raw_text):
             og_url = urljoin(page_url, og["content"]) if og and og.get("content") else ""
             if og_url and pattern.search(urlparse(og_url).path):
                 pages[current_page] = og_url
-        return [pages[n] for n in sorted(pages)]
+        ordered = sorted(pages.items())
+        expected = list(range(1, ordered[-1][0] + 1))
+        if [n for n, _ in ordered] != expected:
+            missing = sorted(set(expected) - set(pages))
+            raise RuntimeError(f"Sanchar: missing page(s) in thumbnail map: {missing}")
+        return ordered
 
-    return list(dict.fromkeys(
+    return list(enumerate(dict.fromkeys(
         urljoin(page_url, m)
         for m in re.findall(
             r'https?://[^"\'\s<>]+/epaper/edition/[^"\'\s<>]+_page_master\.(?:png|jpe?g|webp)',
             raw_text,
             re.I,
         )
-    ))
+    ), 1))
 
 
 def download_sanchar():
@@ -328,7 +340,7 @@ def download_sanchar():
         items = list(
             pool.map(
                 lambda pair: _download_sanchar_image(pair[0], pair[1], response.url),
-                enumerate(master_imgs, 1),
+                master_imgs,
             )
         )
     return _images_to_pdf(items, output, "sanchar")

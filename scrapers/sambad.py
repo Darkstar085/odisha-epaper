@@ -31,7 +31,7 @@ def _find_bhubaneswar_ced(session, date_slash):
 
     m = re.search(r"ced=(\d+)", r.text)
     if m and "bhubaneswar" in r.text.lower():
-        return "16"
+        return m.group(1)
     raise RuntimeError("Sambad: Bhubaneswar edition id (ced) not found")
 
 
@@ -41,7 +41,9 @@ def _page_url(date_slash, page_no, ced):
 
 def _extract_page_count(html):
     nums = [int(n) for n in re.findall(r"[?&]page=(\d+)", html)]
-    return max(nums) if nums else 1
+    if not nums:
+        raise RuntimeError("Sambad: no page count found")
+    return max(nums)
 
 
 def _extract_page_image_url(html, page_url):
@@ -69,25 +71,20 @@ def _extract_page_image_url(html, page_url):
 
 
 def _download_page(page_no, date_slash, ced):
-    session = build_session()
-    url = _page_url(date_slash, page_no, ced)
-    r = session.get(url, timeout=(15, 45))
-    r.raise_for_status()
+    with build_session() as session:
+        url = _page_url(date_slash, page_no, ced)
+        r = session.get(url, timeout=(15, 45))
+        r.raise_for_status()
 
-    img_url = _extract_page_image_url(r.text, r.url)
-    if not img_url:
-        raise RuntimeError(f"Sambad: page {page_no} image URL not found")
+        img_url = _extract_page_image_url(r.text, r.url)
+        if not img_url:
+            raise RuntimeError(f"Sambad: page {page_no} image URL not found")
 
-    result = download_image(session, img_url, referer=r.url)
-    if not result:
-        resp = session.get(img_url, headers={"Referer": r.url}, timeout=(20, 90))
-        resp.raise_for_status()
-        info = validate_image(resp.content, resp.headers.get("Content-Type", ""))
-        if not info:
+        result = download_image(session, img_url, referer=r.url)
+        if not result:
             raise RuntimeError(f"Sambad: page {page_no} image failed validation ({img_url})")
-        return page_no, resp.content, info[0], info[1], info[2], resp.url
 
-    return page_no, result.data, result.width, result.height, result.fmt, result.url
+        return page_no, result.data, result.width, result.height, result.fmt, result.url
 
 
 def download_sambad():

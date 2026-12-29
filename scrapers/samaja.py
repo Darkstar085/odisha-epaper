@@ -56,12 +56,10 @@ def discover_edition(session, date_iso):
                 # Confirm that this is actually the Bhubaneswar edition.
                 try:
                     vr = fetch(session, u)
-                    title = vr.text.lower()
-                    if "bhubaneswar" in title:
+                    soup = BeautifulSoup(vr.text, "html.parser")
+                    title = soup.title.get_text(" ", strip=True).lower() if soup.title else ""
+                    if "bhubaneswar" in title or "bhubaneswar samaja" in vr.text.lower():
                         return u, re.search(r"(?:^|[?&])edcode=(\d+)", u, re.I).group(1), vr.text
-                except requests.RequestException:
-                    pass
-
                 except requests.RequestException:
                     pass
 
@@ -125,7 +123,8 @@ def extract_page_base(html):
         m = re.search(r'(?:https?:)?//[^"\']*epaperimages[^"\']+?\.jpg', html, re.I)
     if not m:
         raise RuntimeError("Samaja page image base not found")
-    return m.group(0).replace("\\/", "/")
+    base_url = m.group(0).replace("\\/", "/")
+    return f"https:{base_url}" if base_url.startswith("//") else base_url
 
 def make_pdf_url(image_url, page_no):
     u = re.sub(r'-(\d+)\.jpg(?:\?.*)?$', f"-{page_no}.pdf", image_url, flags=re.I)
@@ -134,15 +133,13 @@ def make_pdf_url(image_url, page_no):
     return re.sub(r'\.(?:jpe?g|png|webp)(?:\?.*)?$', ".pdf", image_url, flags=re.I)
 
 def _download_samaja_page(n, base):
-    session = build_session()
-    image_url = base.replace("{PAGE}", str(n))
-    pdf_url = make_pdf_url(image_url, n)
-    r = session.get(pdf_url, timeout=(20, 120))
-    if not r.ok or not r.content.startswith(b"%PDF"):
-        raise RuntimeError(f"Samaja native PDF unavailable for page {n}: {pdf_url}")
-    path = Path(f".samaja_{n:03d}.pdf")
-    path.write_bytes(r.content)
-    return n, path, len(r.content), pdf_url
+    with build_session() as session:
+        image_url = base.replace("{PAGE}", str(n))
+        pdf_url = make_pdf_url(image_url, n)
+        r = session.get(pdf_url, timeout=(20, 120))
+        if not r.ok or not r.content.startswith(b"%PDF"):
+            raise RuntimeError(f"Samaja native PDF unavailable for page {n}: {pdf_url}")
+        return n, r.content, len(r.content), pdf_url
 
 def download_samaja():
     d = today_ist()
@@ -158,8 +155,17 @@ def download_samaja():
     edition, edition_id, edition_html = discover_edition(session, date_iso)
     print(f"✓ Edition: {edition}")
 
-    nums = [int(x) for x in re.findall(r"(?:Page\s*(?:No\.?)?\s*|pageno=)(\d+)", edition_html, re.I)]
-    total = max(nums) if nums else 23
+    soup = BeautifulSoup(edition_html, "html.parser")
+    nums = [
+        int(m.group(1))
+        for text in soup.stripped_strings
+        for m in [re.search(r"\bPage\s*(?:No\.?\s*)?(\d{1,3})\b", text, re.I)]
+        if m
+    ]
+    nums.extend(int(x) for x in re.findall(r"pageno=(\d{1,3})\b", edition_html, re.I))
+    if not nums:
+        raise RuntimeError(f"Samaja: no page count found for {date_iso}")
+    total = max(nums)
     print(f"🔎 Found {total} pages")
 
     base = extract_page_base(edition_html)
@@ -169,24 +175,20 @@ def download_samaja():
     print(f"⚡ Downloading up to {MAX_WORKERS} pages concurrently...")
 
     writer = PdfWriter()
-    try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-            results = list(pool.map(lambda n: _download_samaja_page(n, base), range(1, total + 1)))
+    from io import BytesIO
+    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        results = list(pool.map(lambda n: _download_samaja_page(n, base), range(1, total + 1)))
 
-        for n, path, size_bytes, pdf_url in sorted(results, key=lambda x: x[0]):
-            tmp.append(path)
-            reader = PdfReader(str(path))
-            for p in reader.pages:
-                writer.add_page(p)
-            print(f"   ✓ Native PDF page {n:02d} — {size_bytes/1048576:.2f} MB — {pdf_url}")
+    for n, data, size_bytes, pdf_url in sorted(results, key=lambda x: x[0]):
+        reader = PdfReader(BytesIO(data))
+        for p in reader.pages:
+            writer.add_page(p)
+        print(f"   ✓ Native PDF page {n:02d} — {size_bytes/1048576:.2f} MB — {pdf_url}")
 
-        with out.open("wb") as f:
-            writer.write(f)
-        print(f"✅ Samaja PDF: {out} ({out.stat().st_size/1048576:.2f} MB)")
-        return str(out)
-    finally:
-        for p in tmp:
-            p.unlink(missing_ok=True)
+    with out.open("wb") as f:
+        writer.write(f)
+    print(f"✅ Samaja PDF: {out} ({out.stat().st_size/1048576:.2f} MB)")
+    return str(out)
 
 if __name__ == "__main__":
     download_samaja()

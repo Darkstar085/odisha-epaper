@@ -122,7 +122,9 @@ def extract_candidates(html, page_url, page_no=None, reject_page_urls=True):
                 add(tag.get(key), 200, key)
         if tag.get("srcset"):
             for item in str(tag["srcset"]).split(","):
-                add(item.strip().split()[0], 150, "srcset")
+                parts = item.strip().split()
+                if parts:
+                    add(parts[0], 150, "srcset")
 
     for tag in soup.find_all("meta"):
         prop = (tag.get("property") or tag.get("name") or "").lower()
