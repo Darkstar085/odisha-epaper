@@ -45,7 +45,26 @@ def discover_edition(session, date_iso):
         except requests.RequestException:
             continue
 
-        # Explicit viewer links are the best source.
+        # Explicit menu/option entries for Bhubaneswar are the primary source.
+        direct_codes = re.findall(
+            rf"gotoedition_menu\(\s*['\"]?(\d+)['\"]?\s*,\s*['\"]?{re.escape(date_iso)}['\"]?\s*\)[^>]*>\s*Bhubaneswar\s*<",
+            r.text, re.I
+        )
+        direct_codes.extend(re.findall(
+            rf"<option[^>]*value=['\"]?[^'\"\s>]*~~(\d+)~~{re.escape(date_iso)}[^'\"\s>]*['\"]?[^>]*>\s*Bhubaneswar\s*</option>",
+            r.text, re.I
+        ))
+        for code in dict.fromkeys(direct_codes):
+            host = "https://m.samajaepaper.in" if "m.samajaepaper.in" in r.url else BASE
+            u = f"{host}/indexnext.php?edcode={code}&mod=1&pagedate={date_iso}&pgnum=1"
+            try:
+                vr = fetch(session, u)
+                if "epaperimages" in vr.text.lower():
+                    return u, code, vr.text
+            except requests.RequestException:
+                pass
+
+        # Explicit viewer links are the best fallback.
         matches = re.findall(
             rf'(?:href|data-url|data-href)=["\']([^"\']*edcode=\d+[^"\']*pagedate={re.escape(date_iso)}[^"\']*)["\']',
             r.text, re.I

@@ -152,7 +152,7 @@ def download_and_validate_image(session, url):
         raise RuntimeError(f"too small dimensions ({width}x{height})")
 
     ratio = width / height
-    if ratio > 1.15 or ratio < 0.45:
+    if ratio > 1.85 or ratio < 0.45:
         raise RuntimeError(f"unlikely newspaper page ratio ({width}x{height})")
 
     return data, width, height, fmt
@@ -222,8 +222,8 @@ def make_pdf(pages, output_pdf):
         if fmt and fmt.upper() in {"JPEG", "JPG"}:
             ordered.append(data)
         else:
-            buf = BytesIO()
-            with Image.open(BytesIO(data)) as im:
+            buf = io.BytesIO()
+            with Image.open(io.BytesIO(data)) as im:
                 im.convert("RGB").save(buf, "JPEG", quality=85, optimize=True)
             ordered.append(buf.getvalue())
     with output_pdf.open("wb") as f:
