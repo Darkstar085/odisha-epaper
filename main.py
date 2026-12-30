@@ -1,6 +1,5 @@
 import hashlib
 import os
-import sys
 
 import pymupdf
 
@@ -156,7 +155,6 @@ def main():
     if failed:
         for item in failed:
             print(f"   ✗ {item}")
-        sys.exit(1)
 
 
 if __name__ == "__main__":
