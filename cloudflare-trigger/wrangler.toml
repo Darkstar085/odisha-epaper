@@ -5,7 +5,7 @@ workers_dev = true
 preview_urls = false
 
 [triggers]
-crons = ["47 3 * * *"]
+crons = ["30 4 * * *"]
 
 [vars]
 GITHUB_REPO = "Darkstar085/odisha-epaper"
