@@ -95,22 +95,17 @@ def _remove_previous_paper_state(state, name, keep_key):
                 state["hashes"].pop(pdf_hash, None)
 
 
-def record_sent(state, name, date, pdf_hash, pages=None, size_mb=None, uploader="bot", duplicate_of=None):
+def record_sent(state, name, date, pdf_hash, pages=None, size_mb=None, uploader="bot"):
     key = edition_key(name, date)
-    owner_sent_at = state["sent"].get(duplicate_of, {}).get("sent_at") if duplicate_of else None
     _remove_previous_paper_state(state, name, key)
 
-    record = {
-        "sent_at": owner_sent_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+    state["sent"][key] = {
+        "sent_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "sha256": pdf_hash,
         "pages": pages,
         "size_mb": round(size_mb, 2) if size_mb is not None else None,
         "uploader": uploader,
     }
-    if duplicate_of:
-        record["duplicate_of"] = duplicate_of
-
-    state["sent"][key] = record
     state["hashes"][pdf_hash] = key
     save_state(state)
 

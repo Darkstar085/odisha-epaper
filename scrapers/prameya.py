@@ -13,6 +13,7 @@ from bs4 import BeautifulSoup
 from PIL import Image
 
 from .common import DEFAULT_HEADERS, build_session, today_ist
+from .image_quality import image_info as _image_info, normalize_url as _normalize_url
 
 MIN_IMAGE_BYTES = 50_000
 MIN_WIDTH = 700
@@ -25,14 +26,6 @@ _BAD_WORDS = {
     "thumbnail", "avatar"
 }
 
-def _normalize_url(value, page_url):
-    if not value:
-        return None
-    value = str(value).strip().replace("\\/", "/").replace("&amp;", "&")
-    if value.startswith(("data:", "javascript:")):
-        return None
-    return urljoin(page_url, value)
-
 def _looks_like_image(data, content_type):
     return (
         content_type.startswith("image/")
@@ -40,14 +33,6 @@ def _looks_like_image(data, content_type):
         or data[:8] == b"\x89PNG\r\n\x1a\n"
         or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
     )
-
-def _image_info(data):
-    try:
-        with Image.open(io.BytesIO(data)) as im:
-            im.load()
-            return im.width, im.height, im.format
-    except Exception:
-        return None
 
 def _extract_image_candidates(html, page_url, page_no):
     soup = BeautifulSoup(html, "html.parser")
@@ -316,8 +301,8 @@ def download_prameya():
         print(f"🔗 Resolved explicit page routes: {len(routes)}/{total}")
 
         def _resolve_one(n):
-            worker_session = build_session()
-            res = _fetch_page_image(worker_session, edition, n, routes, set(), edition_id)
+            with build_session() as worker_session:
+                res = _fetch_page_image(worker_session, edition, n, routes, set(), edition_id)
             return n, res
 
         print(f"⚡ Downloading up to 4 pages concurrently...", flush=True)

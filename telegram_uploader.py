@@ -1,13 +1,21 @@
 import html
 import os
+import re
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import requests
 
 from scrapers.common import build_session
 
 BOT_API_LIMIT_MB = 50.0
+
+
+def _redact_token(text, token):
+    encoded = quote(token, safe="")
+    redacted = str(text).replace(token, "***").replace(encoded, "***")
+    return re.sub(r"/bot[^/\s?#]+/", "/bot***/", redacted)
 
 
 def build_caption(name, date):
@@ -68,7 +76,7 @@ def send_pdf_to_telegram(pdf_path, caption):
                     print(f"❌ Telegram Bot API returned non-OK body (attempt {attempt}/3).")
                     return False
 
-                safe_body = response.text.replace(token, "***")[:300]
+                safe_body = _redact_token(response.text, token)[:300]
                 print(f"❌ Telegram Bot API upload failed (attempt {attempt}/3): HTTP {response.status_code} {safe_body}")
                 if response.status_code == 429:
                     try:
@@ -80,7 +88,7 @@ def send_pdf_to_telegram(pdf_path, caption):
                 if response.status_code not in (429, 500, 502, 503, 504):
                     return False
             except requests.RequestException as exc:
-                safe_err = str(exc).replace(token, "***")
+                safe_err = _redact_token(exc, token)
                 print(f"❌ Telegram Bot API request failed (attempt {attempt}/3): {type(exc).__name__}: {safe_err}")
             if attempt < 3:
                 time.sleep(retry_wait)

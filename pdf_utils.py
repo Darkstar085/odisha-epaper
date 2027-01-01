@@ -122,22 +122,23 @@ def _recompress_images_rgb(doc, target_dpi, quality, max_fullpage_width):
                     mode = "RGB"
 
                 im = Image.frombytes(mode, (pix.width, pix.height), pix.samples)
+                pix = None
+
+                new_w = max(1, int(round(w * scale)))
+                new_h = max(1, int(round(h * scale)))
+                if scale < 0.98 and (new_w < im.width or new_h < im.height):
+                    im = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+                buf = io.BytesIO()
+                save_kwargs = {"format": "JPEG", "quality": quality, "optimize": True, "progressive": True}
+                if mode == "RGB":
+                    save_kwargs["subsampling"] = 2
+                im.save(buf, **save_kwargs)
+                jpg = buf.getvalue()
             except Exception:
                 continue
             finally:
                 pix = None
-
-            new_w = max(1, int(round(w * scale)))
-            new_h = max(1, int(round(h * scale)))
-            if scale < 0.98 and (new_w < im.width or new_h < im.height):
-                im = im.resize((new_w, new_h), Image.Resampling.LANCZOS)
-
-            buf = io.BytesIO()
-            save_kwargs = {"format": "JPEG", "quality": quality, "optimize": True, "progressive": True}
-            if mode == "RGB":
-                save_kwargs["subsampling"] = 2
-            im.save(buf, **save_kwargs)
-            jpg = buf.getvalue()
             if len(jpg) + 512 >= len(raw):
                 continue
 

@@ -44,6 +44,7 @@ jobs:
 
           runs="$(gh run list \
             --repo "${GITHUB_REPOSITORY}" \
+            --workflow=epaper.yml \
             --limit 1000 \
             --json databaseId,createdAt \
             --jq 'sort_by(.createdAt) | reverse | .[].databaseId')"

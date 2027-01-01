@@ -1,15 +1,12 @@
 import concurrent.futures
-import io
 import re
 from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlparse
 
-import img2pdf
 from bs4 import BeautifulSoup
-from PIL import Image
 
 from .common import build_session, matches_date, today_ist
-from .image_quality import download_image, validate_image
+from .image_quality import download_image, images_to_pdf
 
 BASE = "https://sambadepaper.com"
 MAX_WORKERS = 6
@@ -29,9 +26,6 @@ def _find_bhubaneswar_ced(session, date_slash):
             if ced and (date_slash in href or "date=" not in href):
                 return ced
 
-    m = re.search(r"ced=(\d+)", r.text)
-    if m and "bhubaneswar" in r.text.lower():
-        return m.group(1)
     raise RuntimeError("Sambad: Bhubaneswar edition id (ced) not found")
 
 
@@ -92,18 +86,16 @@ def download_sambad():
     date_iso = d.strftime("%Y-%m-%d")
     date_slash = d.strftime("%d/%m/%Y")
     out = Path(f"Sambad_bhubaneswar_{d:%Y%m%d}.pdf")
-    files = []
-    seen = set()
 
     print("=" * 60)
     print(f"📰 SAMBAD — BHUBANESWAR — {date_iso}")
     print("=" * 60)
 
-    session = build_session()
-    ced = _find_bhubaneswar_ced(session, date_slash)
-    first_url = _page_url(date_slash, 1, ced)
-    first = session.get(first_url, timeout=(15, 45))
-    first.raise_for_status()
+    with build_session() as session:
+        ced = _find_bhubaneswar_ced(session, date_slash)
+        first_url = _page_url(date_slash, 1, ced)
+        first = session.get(first_url, timeout=(15, 45))
+        first.raise_for_status()
 
     if not matches_date(first.text, d):
         raise RuntimeError(f"Sambad: today's Bhubaneswar edition ({date_iso}) is not published yet")
@@ -113,34 +105,10 @@ def download_sambad():
     print(f"🔎 Found {total} pages")
     print(f"⚡ Downloading up to {MAX_WORKERS} pages concurrently...")
 
-    try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-            results = list(pool.map(lambda n: _download_page(n, date_slash, ced), range(1, total + 1)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        results = list(pool.map(lambda n: _download_page(n, date_slash, ced), range(1, total + 1)))
 
-        for page_no, data, width, height, fmt, img_url in sorted(results, key=lambda x: x[0]):
-            import hashlib
-
-            digest = hashlib.sha256(data).hexdigest()
-            if digest in seen:
-                raise RuntimeError(f"Sambad: duplicate image detected on page {page_no}: {img_url}")
-            seen.add(digest)
-
-            path = Path(f".sambad_{page_no:03d}.jpg")
-            if fmt and fmt.upper() in {"JPEG", "JPG"}:
-                path.write_bytes(data)
-            else:
-                with Image.open(io.BytesIO(data)) as im:
-                    im.convert("RGB").save(path, "JPEG", quality=85, optimize=True)
-            files.append(str(path))
-            print(f"✓ Page {page_no:02d} — {width}x{height} — {len(data)/1048576:.2f} MB — {img_url}")
-
-        with out.open("wb") as f:
-            f.write(img2pdf.convert(files))
-        print(f"✅ Sambad PDF: {out} ({out.stat().st_size/1048576:.2f} MB)")
-        return str(out)
-    finally:
-        for p in files:
-            Path(p).unlink(missing_ok=True)
+    return images_to_pdf(results, out, "sambad")
 
 
 if __name__ == "__main__":

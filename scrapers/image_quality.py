@@ -3,9 +3,10 @@ import hashlib
 import io
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urljoin
 
-import requests
+import img2pdf
 from PIL import Image
 
 MIN_BYTES = 50_000
@@ -79,7 +80,6 @@ def download_image(session, url, referer=None):
 
 def extract_candidates(html, page_url, page_no=None, reject_page_urls=True):
     """Extract and rank candidate page-image URLs from HTML."""
-    from dataclasses import dataclass
     from bs4 import BeautifulSoup
 
     @dataclass
@@ -170,3 +170,32 @@ def choose_best_candidate(session, candidates, referer=None,
         reverse=True,
     )
     return valid[0]
+
+
+def images_to_pdf(image_items, output, prefix):
+    files = []
+    seen = set()
+    output = Path(output)
+    try:
+        for page_no, data, width, height, fmt, url in sorted(image_items, key=lambda x: x[0]):
+            digest = hashlib.sha256(data).hexdigest()
+            if digest in seen:
+                raise RuntimeError(f"{prefix}: duplicate image detected on page {page_no}: {url}")
+            seen.add(digest)
+
+            path = Path(f".{prefix}_{page_no:03d}.jpg")
+            if fmt and fmt.upper() in {"JPEG", "JPG"}:
+                path.write_bytes(data)
+            else:
+                with Image.open(io.BytesIO(data)) as im:
+                    im.convert("RGB").save(path, "JPEG", quality=85, optimize=True)
+            files.append(str(path))
+            print(f"   ✓ Page {page_no:02d} — {width}x{height} — {len(data)/1048576:.2f} MB")
+
+        with output.open("wb") as f:
+            f.write(img2pdf.convert(files))
+        print(f"✅ {prefix.title()} PDF: {output} ({output.stat().st_size/1048576:.2f} MB)")
+        return str(output)
+    finally:
+        for f in files:
+            Path(f).unlink(missing_ok=True)
