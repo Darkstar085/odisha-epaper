@@ -1,4 +1,12 @@
 const ALLOWED_HOSTS = new Set(["epaper.pragativadi.com", "epaper.sanchar.live"]);
+const encoder = new TextEncoder();
+
+function tokenMatches(actual, expected) {
+  if (!actual || !expected) return false;
+  const a = encoder.encode(actual);
+  const b = encoder.encode(expected);
+  return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b);
+}
 
 export default {
   async scheduled(_event, env) {
@@ -9,7 +17,7 @@ export default {
         Authorization: `Bearer ${env.GH_PAT}`,
         Accept: "application/vnd.github+json",
         "User-Agent": "odisha-epaper-cf-trigger",
-        "X-GitHub-Api-Version": "2022-11-28",
+        "X-GitHub-Api-Version": "2026-03-10",
       },
       body: JSON.stringify({ ref: env.GITHUB_REF || "main" }),
     });
@@ -22,7 +30,7 @@ export default {
 
   async fetch(request, env) {
     const auth = request.headers.get("Authorization");
-    if (!env.RELAY_TOKEN || auth !== `Bearer ${env.RELAY_TOKEN}`) {
+    if (!env.RELAY_TOKEN || !tokenMatches(auth, `Bearer ${env.RELAY_TOKEN}`)) {
       return new Response("Unauthorized", { status: 401 });
     }
 

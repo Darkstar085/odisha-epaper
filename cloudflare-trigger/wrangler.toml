@@ -1,6 +1,6 @@
 name = "odisha-epaper-trigger"
 main = "src/index.js"
-compatibility_date = "2026-12-01"
+compatibility_date = "2027-01-01"
 workers_dev = true
 preview_urls = false
 
